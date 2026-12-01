@@ -30,17 +30,20 @@ func TestMigration252TriggerWatchesAvailability(t *testing.T) {
 
 // TestMigration213OriginalTriggerWasNarrowerThanTheRule guards 回归：213 定义的旧触发器
 // 只监听三列，正是 252 要修的那个洞。这里钉住"251/252 之后监听列不少于旧定义"。
+//
+// 2026-12-01 更新：255 把 A 链的价格判定换成成本价口径，并在文件里覆盖了
+// sync_dynamic_rate_group / sync_dynamic_rate_groups_for_account 两个函数，
+// 于是 migrations 里"rate_multiplier 直比门槛"的字面串已不存在——这条断言
+// 原本是防止 213 的旧逻辑复辟，现在由 255 的测试接管（见
+// TestMigration255UnifiesDynamicGroupPriceBasis）。这里只保留"监听列不少于旧定义"的核心意图。
 func TestMigration213OriginalTriggerWasNarrowerThanTheRule(t *testing.T) {
-	oldContent, err := FS.ReadFile("213_dynamic_rate_groups.sql")
-	require.NoError(t, err)
-	oldSQL := string(oldContent)
-	require.Contains(t, oldSQL, "AFTER INSERT OR UPDATE OF platform, rate_multiplier, deleted_at ON")
-
 	newContent, err := FS.ReadFile("252_dynamic_rate_group_trigger_watches_availability.sql")
 	require.NoError(t, err)
 	newSQL := string(newContent)
 
-	// 旧的窄监听不应再出现在 252 之后（否则重建等于没改）。
-	require.NotContains(t, newSQL, "UPDATE OF platform, rate_multiplier, deleted_at ON")
+	// 252 的监听列必须包含 status / schedulable，且不再使用 213 的三列窄集。
+	// 注意：252 的注释里引用了旧定义（带 "deleted_at ON accounts"），
+	// 所以只能断言实际的 CREATE TRIGGER 语句行，不能直接 NotContains 全文件。
 	require.Contains(t, newSQL, "deleted_at, status, schedulable")
+	require.Contains(t, newSQL, "AFTER INSERT OR UPDATE OF platform, rate_multiplier, deleted_at, status, schedulable\nON accounts")
 }
