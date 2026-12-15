@@ -2,6 +2,7 @@ import { defineComponent, h } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import EmailVerifyView from '@/views/auth/EmailVerifyView.vue'
+import type { PublicSettings } from '@/types'
 
 const {
   pushMock,
@@ -133,6 +134,27 @@ describe('EmailVerifyView', () => {
     sendVerifyCodeMock.mockResolvedValue({ countdown: 60 })
     sendPendingOAuthVerifyCodeMock.mockResolvedValue({ countdown: 60 })
     setTokenMock.mockResolvedValue({})
+  })
+
+  it('verifies a fresh dialog signup in memory and returns to its original destination', async () => {
+    const data = { email: 'new@example.com', password: 'secret-123', promo_code: 'sample', aff_code: 'ref' }
+    const settings = { registration_enabled: true, email_verify_enabled: true } as PublicSettings
+    authStoreState.pendingAuthSession = { token: 'old', token_field: 'pending_auth_token', provider: 'wechat' }
+    const wrapper = mount(EmailVerifyView, {
+      props: { registration: { data, settings }, redirect: '/images' },
+      global: { stubs: { Icon: true } },
+    })
+    await flushPromises()
+    expect(getPublicSettingsMock).not.toHaveBeenCalled()
+    expect(sendPendingOAuthVerifyCodeMock).not.toHaveBeenCalled()
+    expect(sendVerifyCodeMock).toHaveBeenCalledWith(expect.objectContaining({ email: data.email }))
+    await wrapper.get('#code').setValue('123456')
+    await wrapper.get('form').trigger('submit')
+    await flushPromises()
+    expect(registerMock).toHaveBeenCalledWith(expect.objectContaining({ ...data, verify_code: '123456' }))
+    expect(pushMock).toHaveBeenCalledWith('/images')
+    expect(sessionStorage.getItem('register_data')).toBeNull()
+    wrapper.unmount()
   })
 
   it('acquires a fresh Tencent proof for each resend action', async () => {

@@ -8,7 +8,7 @@ vi.mock('@/composables/useNavigationLoading', () => ({
   useNavigationLoadingState: () => ({ startNavigation: vi.fn(), endNavigation: vi.fn() })
 }))
 vi.mock('@/composables/useRoutePrefetch', () => ({ useRoutePrefetch: () => ({ triggerPrefetch: vi.fn() }) }))
-vi.mock('@/views/auth/LoginView.vue', () => ({ default: { template: '<div>Login</div>' } }))
+vi.mock('@/views/HomeView.vue', () => ({ default: { template: '<div>Home</div>' } }))
 vi.mock('@/router/title', () => ({ resolveRouteDocumentTitle: () => 'MCP OAuth' }))
 
 afterEach(() => { vi.restoreAllMocks() })
@@ -28,6 +28,7 @@ describe('MCP OAuth route', () => {
     }).toString()
     await router.push(path)
     expect(router.currentRoute.value.path).toBe('/login')
+    expect(router.currentRoute.value.matched[0].props.default).toEqual({ loginEntry: true })
     expect(router.currentRoute.value.query.redirect).toBe(path)
   })
 })

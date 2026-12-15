@@ -171,7 +171,12 @@ apiClient.interceptors.response.use(
       // This handles TOKEN_EXPIRED, INVALID_TOKEN, TOKEN_REVOKED, etc.
       if (status === 401 && !originalRequest._retry) {
         const refreshToken = localStorage.getItem('refresh_token')
-        const isAuthEndpoint =
+        // Failed attempts stay in the active dialog, including when a stale refresh token exists.
+        const fromAuthDialog = ['/home', '/login', '/register'].includes(window.location.pathname) &&
+          ['/auth/login', '/auth/passkey/login/', '/auth/oauth/', '/auth/register', '/auth/send-verify-code',
+            '/auth/validate-promo-code', '/auth/validate-invitation-code', '/settings/public']
+            .some(path => url.includes(path))
+        const isAuthEndpoint = fromAuthDialog ||
           url.includes('/auth/login') || url.includes('/auth/register') || url.includes('/auth/refresh')
 
         // If we have a refresh token and this is not an auth endpoint, try to refresh
@@ -255,8 +260,7 @@ apiClient.interceptors.response.use(
         if ((hasToken || sentAuth) && !isAuthEndpoint) {
           sessionStorage.setItem('auth_expired', '1')
         }
-        // Only redirect if not already on login page
-        if (!window.location.pathname.includes('/login')) {
+        if (!fromAuthDialog && !window.location.pathname.includes('/login')) {
           window.location.href = '/login'
         }
       }

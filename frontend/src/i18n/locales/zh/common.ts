@@ -147,7 +147,7 @@ export default {
     loginAgreementPrompt: {
       checkboxPrefix: '我已阅读并同意',
       documentSeparator: '、',
-      noticeTitle: '继续登录前需要先同意最新条款。',
+      noticeTitle: '请先阅读并同意最新条款。',
       noticeDescription: '未同意前，账号密码输入和快捷登录会保持禁用。',
       viewTerms: '查看条款',
       dialogTitle: '条款更新通知',
@@ -232,6 +232,7 @@ export default {
   auth: {
     loginEyebrow: '欢迎回来',
     loginHeading: '登录 {siteName}',
+    settingsUnavailable: '暂时无法加载登录和注册设置，请稍后重试。',
     loginDescription: '使用您的账户继续操作。',
     signUpEyebrow: '开始使用',
     emailAliasNotAllowed: '该邮箱别名不允许使用。',
@@ -255,6 +256,8 @@ export default {
     emailLabel: '邮箱',
     emailPlaceholder: '请输入邮箱',
     passwordLabel: '密码',
+    showPassword: '显示密码',
+    hidePassword: '隐藏密码',
     passwordPlaceholder: '请输入密码',
     createPasswordPlaceholder: '创建一个安全的密码',
     passwordHint: '至少 6 个字符',

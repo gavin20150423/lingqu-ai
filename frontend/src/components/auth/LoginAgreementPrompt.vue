@@ -1,35 +1,36 @@
 <template>
   <div
     v-if="mode === 'checkbox' && documents.length > 0"
-    class="px-0.5"
+    class="agreement-check"
   >
     <div class="flex items-start gap-2">
       <input
         id="login-agreement-consent"
         type="checkbox"
         :checked="accepted"
-        class="mt-[2px] h-4 w-4 flex-shrink-0 rounded border-gray-300 text-primary-600 focus:ring-primary-500 dark:border-dark-600 dark:bg-dark-900"
+        class="mt-[2px] h-4 w-4 flex-shrink-0 cursor-pointer rounded"
+        :disabled="busy"
         @change="handleCheckboxChange"
       />
       <div class="min-w-0 flex-1">
         <p class="text-[13px] leading-5 text-gray-600 dark:text-dark-300">
           <label
             for="login-agreement-consent"
-            class="cursor-pointer text-gray-700 dark:text-dark-200"
+            class="mr-1 cursor-pointer"
           >
             {{ t('legal.loginAgreementPrompt.checkboxPrefix') }}
           </label>
-          <template v-for="(doc, index) in documents" :key="doc.id || doc.title">
+          <span v-for="(doc, index) in documents" :key="doc.id || doc.title" class="agreement-doc">
             <RouterLink
               :to="documentRoute(doc)"
               target="_blank"
               rel="noopener noreferrer"
-              class="font-medium text-primary-600 underline-offset-4 transition hover:text-primary-700 hover:underline dark:text-primary-300 dark:hover:text-primary-200"
+              class="font-medium underline-offset-4 transition hover:underline"
             >
               {{ doc.title }}
             </RouterLink>
             <span v-if="index < documents.length - 1">{{ t('legal.loginAgreementPrompt.documentSeparator') }}</span>
-          </template>
+          </span>
         </p>
       </div>
     </div>
@@ -37,7 +38,7 @@
 
   <div
     v-else-if="!accepted && documents.length > 0"
-    class="rounded-lg border border-primary-100 bg-primary-50/70 p-3 text-sm text-primary-900 dark:border-primary-500/20 dark:bg-primary-500/10 dark:text-primary-100"
+    class="agreement-notice rounded-xl border p-3 text-sm"
   >
     <div class="flex items-start gap-3">
       <Icon name="shield" size="sm" class="mt-0.5 flex-shrink-0 text-primary-600 dark:text-primary-300" />
@@ -49,7 +50,7 @@
       </div>
       <button
         type="button"
-        class="flex-shrink-0 rounded-md bg-primary-600 px-3 py-1.5 text-xs font-medium text-white transition hover:bg-primary-700"
+        class="flex-shrink-0 rounded-lg px-3 py-2 text-xs font-medium"
         @click="emit('open')"
       >
         {{ t('legal.loginAgreementPrompt.viewTerms') }}
@@ -59,91 +60,41 @@
 
   <Teleport to="body">
     <Transition name="agreement-fade">
-      <div
-        v-if="dialogVisible"
-        class="fixed inset-0 z-[140] flex items-center justify-center overflow-y-auto bg-gray-950/60 p-4 backdrop-blur-sm"
-      >
-        <div class="w-full max-w-[600px] overflow-hidden rounded-2xl bg-white shadow-2xl ring-1 ring-black/10 dark:bg-dark-900 dark:ring-white/10">
-          <div class="border-b border-gray-100 bg-white px-6 py-6 dark:border-dark-800 dark:bg-dark-900">
-            <div class="flex items-start gap-4">
-              <span class="flex h-12 w-12 flex-shrink-0 items-center justify-center rounded-xl bg-primary-50 text-primary-700 ring-1 ring-primary-100 dark:bg-primary-500/10 dark:text-primary-300 dark:ring-primary-500/20">
-                <Icon name="shield" size="md" />
-              </span>
-              <div class="min-w-0 flex-1">
-                <div class="flex flex-wrap items-center gap-2">
-                  <h2 class="text-xl font-bold tracking-normal text-gray-950 dark:text-white">
-                    {{ t('legal.loginAgreementPrompt.dialogTitle') }}
-                  </h2>
-                  <span
-                    v-if="updatedAt"
-                    class="rounded-full bg-gray-100 px-2.5 py-1 text-xs font-medium text-gray-600 dark:bg-dark-800 dark:text-dark-300"
-                  >
-                    {{ updatedAt }}
-                  </span>
-                </div>
-                <p class="mt-2 text-sm leading-6 text-gray-600 dark:text-dark-300">
-                  {{
-                    t('legal.loginAgreementPrompt.dialogDescription', {
-                      date: updatedAt || t('legal.loginAgreementPrompt.recently'),
-                    })
-                  }}
-                </p>
-              </div>
-            </div>
+      <div v-if="dialogVisible" class="agreement-overlay dark">
+        <section ref="panel" class="agreement-panel" role="dialog" aria-modal="true"
+                 aria-labelledby="agreement-title" aria-describedby="agreement-description"
+                 tabindex="-1" @keydown.esc.prevent.stop="emit('reject')" @keydown.tab="trapTab">
+          <div class="flex items-center gap-3">
+            <span class="agreement-shield"><Icon name="shield" size="lg" /></span>
+            <h2 id="agreement-title">{{ t('legal.loginAgreementPrompt.dialogTitle') }}</h2>
           </div>
-
-          <div class="max-h-[58vh] overflow-y-auto px-6 py-5">
-            <div class="mb-3 flex items-center justify-between gap-3">
-              <p class="text-sm font-semibold text-gray-900 dark:text-white">{{ t('legal.loginAgreementPrompt.relatedDocuments') }}</p>
-            </div>
-            <div class="grid grid-cols-1 gap-3 sm:grid-cols-2">
-              <RouterLink
-                v-for="(doc, index) in documents"
-                :key="doc.id || doc.title"
-                :to="documentRoute(doc)"
-                target="_blank"
-                rel="noopener noreferrer"
-                class="group flex min-h-[72px] w-full items-center gap-3 rounded-xl border border-gray-200 bg-gray-50/70 px-4 py-3 text-left transition hover:-translate-y-0.5 hover:border-primary-200 hover:bg-white hover:shadow-sm dark:border-dark-700 dark:bg-dark-800/70 dark:hover:border-primary-500/30 dark:hover:bg-dark-800"
-              >
-                <span class="flex h-10 w-10 flex-shrink-0 items-center justify-center rounded-lg bg-white text-gray-700 ring-1 ring-gray-200 transition group-hover:bg-primary-50 group-hover:text-primary-700 group-hover:ring-primary-100 dark:bg-dark-900 dark:text-dark-200 dark:ring-dark-700 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-200 dark:group-hover:ring-primary-500/20">
-                  <Icon :name="documentIcon(index, doc.title)" size="sm" />
-                </span>
-                <span class="min-w-0 flex-1">
-                  <span class="block truncate text-sm font-semibold text-gray-950 dark:text-white">{{ doc.title }}</span>
-                </span>
-                <span class="flex h-8 w-8 flex-shrink-0 items-center justify-center rounded-full text-gray-400 transition group-hover:bg-primary-50 group-hover:text-primary-600 dark:group-hover:bg-primary-500/10 dark:group-hover:text-primary-300">
-                  <Icon name="externalLink" size="sm" />
-                </span>
-              </RouterLink>
-            </div>
+          <p id="agreement-description">
+            {{ t('legal.loginAgreementPrompt.dialogDescription', {
+              date: updatedAt || t('legal.loginAgreementPrompt.recently')
+            }) }}
+          </p>
+          <nav :aria-label="t('legal.loginAgreementPrompt.relatedDocuments')">
+            <RouterLink
+              v-for="(doc, index) in documents" :key="doc.id || doc.title"
+              :to="documentRoute(doc)" target="_blank" rel="noopener noreferrer"
+            >
+              <Icon :name="documentIcon(index, doc.title)" size="md" />
+              <span>{{ doc.title }}</span>
+              <Icon name="externalLink" size="sm" />
+            </RouterLink>
+          </nav>
+          <div class="agreement-actions">
+            <button type="button" @click="emit('reject')">{{ t('legal.loginAgreementPrompt.reject') }}</button>
+            <button type="button" class="agree" @click="emit('accept')">{{ t('legal.loginAgreementPrompt.accept') }}</button>
           </div>
-
-          <div class="border-t border-gray-100 bg-gray-50/80 px-6 py-4 dark:border-dark-800 dark:bg-dark-950/60">
-            <div class="grid grid-cols-2 gap-3">
-              <button
-                type="button"
-                class="rounded-xl border border-gray-200 bg-white px-4 py-3 text-sm font-semibold text-gray-700 transition hover:bg-gray-100 dark:border-dark-700 dark:bg-dark-800 dark:text-dark-200 dark:hover:bg-dark-700"
-                @click="emit('reject')"
-              >
-                {{ t('legal.loginAgreementPrompt.reject') }}
-              </button>
-              <button
-                type="button"
-                class="rounded-xl bg-primary-600 px-4 py-3 text-sm font-semibold text-white shadow-sm shadow-primary-600/20 transition hover:bg-primary-700"
-                @click="emit('accept')"
-              >
-                {{ t('legal.loginAgreementPrompt.accept') }}
-              </button>
-            </div>
-          </div>
-        </div>
+        </section>
       </div>
     </Transition>
   </Teleport>
 </template>
 
 <script setup lang="ts">
-import { computed } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import Icon from '@/components/icons/Icon.vue'
 import type { LoginAgreementDocument } from '@/types'
@@ -152,6 +103,7 @@ const { t } = useI18n()
 
 const props = withDefaults(defineProps<{
   accepted: boolean
+  busy?: boolean
   documents: LoginAgreementDocument[]
   mode: 'modal' | 'checkbox' | string
   updatedAt?: string
@@ -171,6 +123,21 @@ const documents = computed(() => props.documents.filter((doc) => doc.title.trim(
 const updatedAt = computed(() => props.updatedAt || '')
 const accepted = computed(() => props.accepted)
 const mode = computed(() => props.mode === 'checkbox' ? 'checkbox' : 'modal')
+
+const panel = ref<HTMLElement>()
+watch(panel, element => element?.focus({ preventScroll: true }), { flush: 'post' })
+
+function trapTab(event: KeyboardEvent) {
+  const controls = panel.value?.querySelectorAll<HTMLElement>('a[href], button')
+  if (!controls?.length) return
+  const first = controls[0]
+  const last = controls[controls.length - 1]
+  if (event.target === panel.value || event.target === (event.shiftKey ? first : last)) {
+    event.preventDefault()
+    const target = event.shiftKey ? last : first
+    target.focus()
+  }
+}
 
 function documentRoute(doc: LoginAgreementDocument) {
   return {
@@ -216,6 +183,72 @@ function documentIcon(index: number, title: string): 'document' | 'shield' | 'gl
 </script>
 
 <style scoped>
+.agreement-doc { display: inline-block; max-width: 100%; }
+.agreement-check p { text-wrap: balance; }
+.agreement-check input { accent-color: #98dcff; }
+.agreement-check { padding: 3px 0; overflow-wrap: anywhere; }
+.agreement-check input:focus-visible { outline: 2px solid #98dcff; outline-offset: 3px; }
+.agreement-check label, .agreement-check p, .agreement-notice p { color: #b9cadd; }
+.agreement-check a, .agreement-notice svg { color: #a6e7ff; }
+.agreement-notice { background: #79cfff0c; border-color: #79cfff30; }
+.agreement-notice button { color: #a6e7ff; background: #79cfff16; }
+.agreement-overlay {
+  position: fixed;
+  inset: 0;
+  z-index: 140;
+  display: grid;
+  place-items: center;
+  padding: 16px;
+  background: #02091599;
+  backdrop-filter: blur(9px);
+  overscroll-behavior: contain;
+}
+.agreement-panel {
+  width: min(100%, 464px);
+  max-height: calc(100dvh - 32px);
+  overflow: auto;
+  overscroll-behavior: contain;
+  padding: clamp(21px, 5vw, 32px);
+  color: #eff9ff;
+  background: radial-gradient(ellipse at 8% 0%, #16415899, transparent 58%), #0c1727;
+  border: 1px solid #93dcff45;
+  border-radius: 24px;
+  box-shadow: inset 0 1px #bcecff12, 0 24px 100px #020918a8;
+  outline: none;
+}
+.agreement-panel h2 { font-size: 21px; font-weight: 650; }
+.agreement-shield {
+  display: grid;
+  place-items: center;
+  height: 42px;
+  width: 42px;
+  color: #a6e7ff;
+  border: 1px solid #a6e7ff42;
+  border-radius: 14px;
+  background: #86e2ff12;
+}
+.agreement-panel p { margin: 16px 0 20px; color: #b3c9dc; font-size: 14px; line-height: 1.75; }
+.agreement-panel nav { display: grid; gap: 9px; }
+.agreement-panel a, .agreement-actions button {
+  font-size: 14px;
+  font-weight: 550;
+  background: #93cfff08;
+  border: 1px solid #a3d3fb33;
+  border-radius: 12px;
+  transition: background .2s, border-color .2s;
+}
+.agreement-panel a { display: flex; align-items: center; padding: 14px 16px; gap: 12px; }
+.agreement-panel a span { flex: 1; overflow-wrap: anywhere; }
+.agreement-panel a svg { color: #9fdffc; }
+.agreement-actions { display: grid; grid-template-columns: 2fr 3fr; margin-top: 26px; gap: 12px; }
+.agreement-actions button { min-height: 46px; padding: 9px; color: #d7ebf9; }
+.agreement-panel a:hover, .agreement-actions button:hover { background: #a6e7ff12; border-color: #a6e7ff70; }
+.agreement-actions .agree, .agreement-actions .agree:hover {
+  background: linear-gradient(115deg, #e3faff, #a9e9ff 66%, #b5d3ff);
+  color: #081726;
+}
+.agreement-actions .agree:hover { box-shadow: 0 0 20px #79cfff30; }
+.agreement-panel :is(button,a):focus-visible { outline: 2px solid #a6e7ff; outline-offset: 2px; }
 .agreement-fade-enter-active,
 .agreement-fade-leave-active {
   transition: opacity 0.18s ease;
@@ -226,14 +259,17 @@ function documentIcon(index: number, title: string): 'document' | 'shield' | 'gl
   opacity: 0;
 }
 
-.agreement-fade-enter-active > div,
-.agreement-fade-leave-active > div {
+.agreement-fade-enter-active > section,
+.agreement-fade-leave-active > section {
   transition: transform 0.18s ease, opacity 0.18s ease;
 }
 
-.agreement-fade-enter-from > div,
-.agreement-fade-leave-to > div {
+.agreement-fade-enter-from > section,
+.agreement-fade-leave-to > section {
   opacity: 0;
   transform: translateY(8px) scale(0.98);
+}
+@media (prefers-reduced-motion: reduce) {
+  .agreement-overlay, .agreement-overlay > section { transition: none; }
 }
 </style>

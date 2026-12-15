@@ -1,6 +1,8 @@
-import { flushPromises, mount } from '@vue/test-utils'
-import { beforeEach, describe, expect, it, vi } from 'vitest'
+import { enableAutoUnmount, flushPromises, mount } from '@vue/test-utils'
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import RegisterView from '@/views/auth/RegisterView.vue'
+
+enableAutoUnmount(afterEach)
 
 const {
   getPublicSettingsMock,
@@ -77,13 +79,12 @@ function mountRegister() {
   return mount(RegisterView, {
     global: {
       stubs: {
-        AuthLayout: { template: '<div><slot /><slot name="footer" /></div>' },
+        EmailVerifyView: { name: 'EmailVerifyView', props: ['registration'], template: '<button class="verify-back" @click="$emit(\'back\')" />' },
         Icon: true,
         TurnstileWidget: {
           template: '<div data-testid="turnstile-widget" />',
           methods: { verifyAction: verifyActionMock, reset: vi.fn() }
         },
-        LoginAgreementPrompt: true,
         EmailOAuthButtons: true,
         LinuxDoOAuthSection: true,
         WechatOAuthSection: true,
@@ -104,9 +105,62 @@ describe('RegisterView', () => {
     verifyActionMock.mockReset()
     appStoreMock.cachedPublicSettings = null
     sessionStorage.removeItem('register_data')
+    localStorage.removeItem('sub2api_login_agreement_consent')
     verifyActionMock.mockResolvedValue({ token: 'ticket', randstr: 'randstr' })
     getPublicSettingsMock.mockResolvedValue(publicSettings)
     registerMock.mockResolvedValue({})
+  })
+
+  it('blocks submission and quick signup until the latest checkbox agreement is accepted', async () => {
+    const key = 'sub2api_login_agreement_consent'
+    localStorage.setItem(key, JSON.stringify({ revision: 'old' }))
+    getPublicSettingsMock.mockResolvedValueOnce({
+      ...publicSettings,
+      turnstile_enabled: false,
+      github_oauth_enabled: true,
+      login_agreement_enabled: true,
+      login_agreement_mode: 'checkbox',
+      login_agreement_revision: 'new',
+      login_agreement_documents: [{ id: 'terms', title: 'Terms' }]
+    })
+    const wrapper = mountRegister()
+    await flushPromises()
+    const check = wrapper.get('#login-agreement-consent')
+    expect(wrapper.get('#email').attributes('disabled')).toBeDefined()
+    expect(wrapper.get('email-o-auth-buttons-stub').attributes('disabled')).toBeDefined()
+    await wrapper.get('form').trigger('submit')
+    expect(registerMock).not.toHaveBeenCalled()
+    await check.setValue(true)
+    expect(JSON.parse(localStorage.getItem(key)!).revision).toBe('new')
+    expect(wrapper.get('#email').attributes('disabled')).toBeUndefined()
+    await check.setValue(false)
+    expect(localStorage.getItem(key)).toBeNull()
+    expect(wrapper.get('[type="submit"]').attributes('disabled')).toBeDefined()
+  })
+
+  it('hides signup, OAuth and agreements when registrations are closed', async () => {
+    getPublicSettingsMock.mockResolvedValueOnce({
+      ...publicSettings,
+      registration_enabled: false,
+      github_oauth_enabled: true,
+      login_agreement_enabled: true,
+      login_agreement_documents: [{ id: 'terms', title: 'Terms' }]
+    })
+    const wrapper = mountRegister()
+    await flushPromises()
+    expect(wrapper.text()).toContain('auth.registrationDisabled')
+    expect(wrapper.find('form, .auth-form__alternatives').exists()).toBe(false)
+    expect(document.querySelector('.agreement-panel')).toBeNull()
+  })
+
+  it('requires settings before signup and can retry in the same dialog', async () => {
+    getPublicSettingsMock.mockRejectedValueOnce(new Error('offline'))
+    const wrapper = mountRegister()
+    await flushPromises()
+    expect(wrapper.find('form').exists()).toBe(false)
+    await wrapper.get('.settings-error button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('#email').attributes('disabled')).toBeUndefined()
   })
 
   it('does not flash the promo-code field before disabled settings finish loading', async () => {
@@ -179,7 +233,7 @@ describe('RegisterView', () => {
     expect(pushMock).toHaveBeenCalledWith('/dashboard')
   })
 
-  it('requires matching confirmation before storing only the registration fields for email verification', async () => {
+  it('keeps the verified draft in the dialog and lets the user correct it without persisting passwords', async () => {
     getPublicSettingsMock.mockResolvedValueOnce({
       ...publicSettings,
       turnstile_enabled: false,
@@ -200,11 +254,14 @@ describe('RegisterView', () => {
     await wrapper.get('form').trigger('submit.prevent')
     await flushPromises()
 
-    expect(JSON.parse(sessionStorage.getItem('register_data')!)).toEqual({
+    expect(wrapper.getComponent({ name: 'EmailVerifyView' }).props('registration').data).toEqual({
       email: 'user@example.com',
       password: 'secret-123'
     })
-    expect(pushMock).toHaveBeenCalledWith('/email-verify')
+    expect(sessionStorage.getItem('register_data')).toBeNull()
+    expect(pushMock).not.toHaveBeenCalled()
+    await wrapper.get('.verify-back').trigger('click')
+    expect((wrapper.get('#email').element as HTMLInputElement).value).toBe('user@example.com')
     expect(registerMock).not.toHaveBeenCalled()
   })
 

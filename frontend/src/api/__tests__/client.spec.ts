@@ -330,6 +330,26 @@ describe('API Client', () => {
   // --- 401 Token 刷新 ---
 
   describe('401 Token 刷新', () => {
+    it.each(['/auth/login', '/auth/login/2fa', '/auth/passkey/login/finish', '/auth/register',
+      '/auth/send-verify-code', '/auth/validate-invitation-code', '/auth/validate-promo-code', '/settings/public'])(
+      '在首页弹窗内处理 %s 的 401，不跳转离开首页', async url => {
+        const originalLocation = window.location
+        const location = { ...originalLocation, pathname: '/home', href: '/home' }
+        localStorage.setItem('refresh_token', 'stale')
+        Object.defineProperty(window, 'location', { value: location, writable: true })
+        try {
+          apiClient.defaults.adapter = vi.fn().mockRejectedValue({
+            config: { url, headers: {} },
+            response: { status: 401, data: { message: 'Retry' } },
+          })
+          await expect(apiClient.post(url)).rejects.toMatchObject({ status: 401 })
+          expect(location.href).toBe('/home')
+        } finally {
+          Object.defineProperty(window, 'location', { value: originalLocation, writable: true })
+        }
+      }
+    )
+
     it('无 refresh_token 时 401 清除 localStorage', async () => {
       localStorage.setItem('auth_token', 'expired-token')
       // 不设置 refresh_token

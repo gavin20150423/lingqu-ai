@@ -232,6 +232,7 @@ export default {
   auth: {
     loginEyebrow: 'WELCOME BACK',
     loginHeading: 'Sign in to {siteName}',
+    settingsUnavailable: 'Unable to load sign-in and registration settings. Please try again.',
     loginDescription: 'Use your account to continue.',
     signUpEyebrow: 'GET STARTED',
     emailAliasNotAllowed: 'This email alias is not allowed.',
@@ -255,6 +256,8 @@ export default {
     emailLabel: 'Email',
     emailPlaceholder: 'Enter your email',
     passwordLabel: 'Password',
+    showPassword: 'Show password',
+    hidePassword: 'Hide password',
     passwordPlaceholder: 'Enter your password',
     createPasswordPlaceholder: 'Create a strong password',
     passwordHint: 'At least 6 characters',

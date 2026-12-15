@@ -1,5 +1,6 @@
 <template>
-  <div class="fixed inset-0 z-50 overflow-y-auto">
+  <div class="fixed inset-0 z-50 overflow-y-auto" role="dialog" aria-modal="true" :aria-label="t('profile.totp.loginTitle')"
+       @keydown.esc.stop="!verifying && $emit('cancel')">
     <div class="flex min-h-full items-center justify-center p-4">
       <div class="fixed inset-0 bg-black/50 transition-opacity"></div>
 

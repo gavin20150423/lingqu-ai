@@ -42,7 +42,9 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/login',
     name: 'Login',
-    component: () => import('@/views/auth/LoginView.vue'),
+    // Keep existing deep links and authorization callbacks on the home stage.
+    component: () => import('@/views/HomeView.vue'),
+    props: { loginEntry: true },
     meta: {
       requiresAuth: false,
       title: 'Login',
@@ -52,7 +54,8 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/register',
     name: 'Register',
-    component: () => import('@/views/auth/RegisterView.vue'),
+    component: () => import('@/views/HomeView.vue'),
+    props: { registerEntry: true },
     meta: {
       requiresAuth: false,
       title: 'Register',

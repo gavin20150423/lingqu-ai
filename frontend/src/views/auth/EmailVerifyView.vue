@@ -1,12 +1,12 @@
 <template>
-  <AuthLayout>
+  <component :is="registration ? 'div' : AuthLayout" :class="{ 'signup-verify': registration }">
     <div class="space-y-6">
       <!-- Title -->
       <div class="text-center">
-        <h2 class="text-2xl font-bold text-gray-900 dark:text-white">
+        <h2 v-if="!registration" class="text-2xl font-bold text-gray-900 dark:text-white">
           {{ t('auth.verifyYourEmail') }}
         </h2>
-        <p class="mt-2 text-sm text-gray-500 dark:text-dark-400">
+        <p class="verify-address mt-2 break-words text-sm text-gray-500 dark:text-dark-400">
           {{ t('auth.sendCodeDesc') }}
           <span class="font-medium text-gray-700 dark:text-gray-300">{{ email }}</span>
         </p>
@@ -31,7 +31,7 @@
       <!-- Verification Form -->
       <form v-else @submit.prevent="handleVerify" class="space-y-5">
         <!-- Verification Code Input -->
-        <div>
+        <div class="auth-field">
           <label for="code" class="input-label text-center">
             {{ t('auth.verificationCode') }}
           </label>
@@ -105,6 +105,7 @@
           />
         </div>
 
+        <p v-if="registration && errorMessage" class="signin-error" role="alert">{{ errorMessage }}</p>
         <!-- Submit Button -->
         <button
           type="submit"
@@ -141,7 +142,7 @@
             v-if="countdown > 0"
             type="button"
             disabled
-            class="cursor-not-allowed text-sm text-gray-400 dark:text-dark-500"
+            class="verify-countdown cursor-not-allowed text-sm text-gray-400 dark:text-dark-500"
           >
             {{ t('auth.resendCountdown', { countdown }) }}
           </button>
@@ -164,7 +165,11 @@
       </form>
     </div>
 
-    <!-- Footer -->
+    <button v-if="registration" type="button" class="auth-link mx-auto mt-5 flex items-center gap-2 text-sm"
+            :disabled="isLoading" @click="handleBack">
+      <Icon name="arrowLeft" size="sm" />
+      {{ t('auth.backToRegistration') }}
+    </button>
     <template #footer>
       <button
         @click="handleBack"
@@ -174,7 +179,7 @@
         {{ t('auth.backToRegistration') }}
       </button>
     </template>
-  </AuthLayout>
+  </component>
 </template>
 
 <script setup lang="ts">
@@ -209,6 +214,14 @@ import {
 } from '@/utils/oauthAffiliate'
 import { resolveBrandName } from '@/constants/brand'
 
+import type { PublicSettings, RegisterRequest } from '@/types'
+
+const props = defineProps<{
+  registration?: { data: RegisterRequest, settings: PublicSettings }
+  redirect?: string
+  resumePending?: boolean
+}>()
+const emit = defineEmits<{ back: [], busy: [value: boolean] }>()
 const { t, locale } = useI18n()
 
 // ==================== Router & Stores ====================
@@ -227,7 +240,9 @@ const verifyCode = ref<string>('')
 const countdown = ref<number>(0)
 let countdownTimer: ReturnType<typeof setInterval> | null = null
 
-// Registration data from sessionStorage
+watch(isLoading, busy => emit('busy', busy))
+
+// Registration data for the home dialog or the legacy verification link
 type PendingAuthTokenField = 'pending_auth_token' | 'pending_oauth_token'
 type PendingAuthSessionSummary = {
   token: string
@@ -327,13 +342,14 @@ watch(validationToastMessage, (value, previousValue) => {
 // ==================== Lifecycle ====================
 
 onMounted(async () => {
-  const activePendingSession = authStore.pendingAuthSession as PendingAuthSessionSummary | null
-
-  // Load registration data from sessionStorage
-  const registerDataStr = sessionStorage.getItem('register_data')
-  if (registerDataStr) {
+  // Direct registration links can resume an OAuth signup. A fresh home dialog starts independently.
+  const activePendingSession = !props.registration || props.resumePending
+    ? authStore.pendingAuthSession as PendingAuthSessionSummary | null
+    : null
+  const registerDataStr = props.registration ? null : sessionStorage.getItem('register_data')
+  if (props.registration || registerDataStr) {
     try {
-      const registerData = JSON.parse(registerDataStr)
+      const registerData = props.registration?.data ?? JSON.parse(registerDataStr!)
       email.value = registerData.email || ''
       password.value = registerData.password || ''
       initialTurnstileToken.value =
@@ -345,7 +361,7 @@ onMounted(async () => {
       pendingAuthToken.value = registerData.pending_auth_token || activePendingSession?.token || ''
       pendingAuthTokenField.value = registerData.pending_auth_token_field || activePendingSession?.token_field || 'pending_auth_token'
       pendingProvider.value = registerData.pending_provider || activePendingSession?.provider || ''
-      pendingRedirect.value = registerData.pending_redirect || activePendingSession?.redirect || ''
+      pendingRedirect.value = registerData.pending_redirect || activePendingSession?.redirect || props.redirect || ''
       pendingAdoptionDecision.value = registerData.pending_adoption_decision
         ? {
             adoptDisplayName: registerData.pending_adoption_decision.adopt_display_name === true,
@@ -365,7 +381,7 @@ onMounted(async () => {
 
   // Load public settings
   try {
-    const settings = await getPublicSettings()
+    const settings = props.registration?.settings ?? await getPublicSettings()
     turnstileEnabled.value = settings.turnstile_enabled
     turnstileSiteKey.value = settings.turnstile_site_key || ''
     siteName.value = resolveBrandName(settings.site_name)
@@ -392,7 +408,9 @@ onMounted(async () => {
   }
 })
 
+let disposed = false
 onUnmounted(() => {
+  disposed = true
   if (countdownTimer) {
     clearInterval(countdownTimer)
     countdownTimer = null
@@ -573,13 +591,14 @@ async function sendCode(): Promise<void> {
     const response = isPendingOAuthFlow()
       ? await sendPendingOAuthVerifyCode(requestPayload)
       : await sendVerifyCode(requestPayload)
+    if (disposed) return
     requestSucceeded = true
 
     const pendingSendCodeSession = isPendingOAuthFlow()
       ? getPendingOAuthSendCodeSessionResponse(response as PendingOAuthSendVerifyCodeResponse)
       : null
     if (pendingSendCodeSession) {
-      sessionStorage.removeItem('register_data')
+      if (!props.registration) sessionStorage.removeItem('register_data')
       persistPendingOAuthSession(
         pendingSendCodeSession.provider || pendingProvider.value,
         pendingSendCodeSession.redirect,
@@ -595,6 +614,7 @@ async function sendCode(): Promise<void> {
 
     showResendTurnstile.value = false
   } catch (error: unknown) {
+    if (disposed) return
     errorMessage.value = buildRegistrationErrorMessage(error, t('auth.sendCodeFailed'))
 
     appStore.showError(errorMessage.value)
@@ -615,6 +635,7 @@ async function sendCode(): Promise<void> {
 }
 
 function clearStoredCaptchaProof(): void {
+  if (props.registration) return
   const registerDataStr = sessionStorage.getItem('register_data')
   if (!registerDataStr) return
 
@@ -667,6 +688,7 @@ function validateForm(): boolean {
 }
 
 async function handleVerify(): Promise<void> {
+  if (isLoading.value) return
   errorMessage.value = ''
 
   if (!validateForm()) {
@@ -732,7 +754,7 @@ async function handleVerify(): Promise<void> {
         payload
       )
       if (isPendingOAuthSessionResponse(data)) {
-        sessionStorage.removeItem('register_data')
+        if (!props.registration) sessionStorage.removeItem('register_data')
         persistPendingOAuthSession(data.provider || pendingProvider.value, data.redirect)
         await router.push(resolvePendingOAuthCallbackRoute(data.provider || pendingProvider.value))
         return
@@ -762,8 +784,7 @@ async function handleVerify(): Promise<void> {
       })
     }
 
-    // Clear session data
-    sessionStorage.removeItem('register_data')
+    if (!props.registration) sessionStorage.removeItem('register_data')
     clearAllAffiliateReferralCodes()
 
     // Show success toast
@@ -786,6 +807,10 @@ async function handleVerify(): Promise<void> {
 }
 
 function handleBack(): void {
+  if (props.registration) {
+    emit('back')
+    return
+  }
   // Clear session data
   sessionStorage.removeItem('register_data')
 
@@ -821,6 +846,11 @@ function buildRegistrationErrorMessage(error: unknown, fallback: string): string
 </script>
 
 <style scoped>
+.signup-verify .verify-address, .signup-verify .verify-countdown { color: var(--muted); }
+.signup-verify .verify-address span { color: #e0f4ff; }
+.signup-verify .btn-primary { margin-top: 18px; }
+.signup-verify .btn-primary svg { margin-right: 0; }
+
 .fade-enter-active,
 .fade-leave-active {
   transition: all 0.3s ease;
