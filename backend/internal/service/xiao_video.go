@@ -1720,7 +1720,7 @@ func (s *XiaoVideoService) upstreamWithAccount(ctx context.Context, account *Acc
 			req.Header.Set(header, "sub2api-"+hex.EncodeToString(digest[:]))
 		}
 	}
-	account.ApplyHeaderOverrides(req.Header)
+	account.ApplyHeaderOverrides(req.Context(), req.Header)
 	proxyURL := ""
 	if account.ProxyID != nil && account.Proxy != nil {
 		proxyURL = account.Proxy.URL()

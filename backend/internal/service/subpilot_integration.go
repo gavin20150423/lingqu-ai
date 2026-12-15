@@ -100,9 +100,8 @@ func (s *GatewayService) trySubPilotRecommend(ctx context.Context, groupID *int6
 		if !rec.LastResort && sessionKey != "" && s.cache != nil {
 			_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionKey, account.ID, stickySessionTTL)
 		}
-		selection, selectionErr := s.newSelectionResult(ctx, account, true, result.ReleaseFunc, nil)
+		selection, selectionErr := s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)
 		if selectionErr != nil {
-			result.ReleaseFunc()
 			releaseSubPilotRecommendation(client, rec)
 			return nil, true, selectionErr
 		}
@@ -255,9 +254,8 @@ func (s *OpenAIGatewayService) trySubPilotRecommend(ctx context.Context, groupID
 		if !rec.LastResort && sessionKey != "" {
 			_ = s.setStickySessionAccountID(ctx, groupID, sessionKey, account.ID, openaiStickySessionTTL)
 		}
-		selection, selectionErr := s.newAcquiredSelectionResult(ctx, account, result.ReleaseFunc)
+		selection, selectionErr := s.newAcquiredSelectionResult(ctx, groupID, account, result.ReleaseFunc)
 		if selectionErr != nil {
-			result.ReleaseFunc()
 			releaseSubPilotRecommendation(client, rec)
 			return nil, true, selectionErr
 		}

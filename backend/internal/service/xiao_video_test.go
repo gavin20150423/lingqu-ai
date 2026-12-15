@@ -72,7 +72,7 @@ func (r *videoAccountRepoStub) ListModelAvailabilityCandidates(_ context.Context
 		if len(platforms) > 0 && account.Platform != platforms[0] {
 			continue
 		}
-		if !openAIStickyAccountMatchesGroup(&account, groupID) {
+		if !account.matchesSchedulingGroup(groupID) {
 			continue
 		}
 		result = append(result, account)

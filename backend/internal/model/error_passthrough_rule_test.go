@@ -21,6 +21,7 @@ func TestAllPlatformsIncludesEveryConcretePlatform(t *testing.T) {
 		"typesafe",
 		"command_code",
 		"cline",
+		"ollama_cloud",
 		// 本地视频平台：登记在平台清单末尾，同样属于具体平台。
 		"xiaoapi",
 	}, AllPlatforms())

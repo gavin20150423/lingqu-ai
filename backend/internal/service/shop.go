@@ -1671,8 +1671,11 @@ func (s *ShopService) shopDrawProgressMap(ctx context.Context, userID int64, pro
 
 func (s *ShopService) releaseExpiredReservations(ctx context.Context) error {
 	now := time.Now()
-	return s.ReleaseStalePaymentReservations(ctx, now.Add(-paymentGraceMinutes*time.Minute))
+	return s.ReleaseStalePaymentReservations(ctx, now.Add(-shopReservationGrace))
 }
+
+// Allow a delayed payment callback to complete before releasing reserved stock.
+const shopReservationGrace = 5 * time.Minute
 
 func (s *ShopService) ReleaseStalePaymentReservations(ctx context.Context, cutoff time.Time) error {
 	staleOrders, err := s.entClient.ShopOrder.Query().
