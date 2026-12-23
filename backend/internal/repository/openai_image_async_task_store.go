@@ -174,9 +174,11 @@ func (s *openAIImageAsyncTaskStore) RequeueStaleRunning(ctx context.Context, sta
 		return 0, nil
 	}
 	cutoff := time.Now().Add(-staleAfter).Unix()
-	taskIDs, err := s.rdb.ZRangeByScore(ctx, openAIImageAsyncTaskRunningKey, &redis.ZRangeBy{
-		Min: "-inf",
-		Max: fmt.Sprintf("%d", cutoff),
+	taskIDs, err := s.rdb.ZRangeArgs(ctx, redis.ZRangeArgs{
+		Key:     openAIImageAsyncTaskRunningKey,
+		Start:   "-inf",
+		Stop:    fmt.Sprintf("%d", cutoff),
+		ByScore: true,
 	}).Result()
 	if err != nil {
 		return 0, err

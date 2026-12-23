@@ -112,6 +112,10 @@ export interface User {
 export interface AdminUser extends User {
   // 管理员备注（普通用户接口不返回）
   notes: string
+  // List-only membership, spend and explicitly authorized exclusive groups.
+  media_tier?: 'normal' | 'vip' | 'svip'
+  lifetime_spend?: number
+  exclusive_groups?: Array<{ id: number; name: string }>
   last_used_at?: string | null
   // 用户专属分组倍率配置 (group_id -> rate_multiplier)
   group_rates?: Record<number, number>
@@ -2586,51 +2590,6 @@ export interface TotpLoginResponse {
 export interface TotpLogin2FARequest {
   temp_token: string
   totp_code: string
-}
-
-// ==================== Scheduled Test Types ====================
-
-export interface ScheduledTestPlan {
-  id: number
-  account_id: number
-  model_id: string
-  cron_expression: string
-  enabled: boolean
-  max_results: number
-  auto_recover: boolean
-  last_run_at: string | null
-  next_run_at: string | null
-  created_at: string
-  updated_at: string
-}
-
-export interface ScheduledTestResult {
-  id: number
-  plan_id: number
-  status: string
-  response_text: string
-  error_message: string
-  latency_ms: number
-  started_at: string
-  finished_at: string
-  created_at: string
-}
-
-export interface CreateScheduledTestPlanRequest {
-  account_id: number
-  model_id: string
-  cron_expression: string
-  enabled?: boolean
-  max_results?: number
-  auto_recover?: boolean
-}
-
-export interface UpdateScheduledTestPlanRequest {
-  model_id?: string
-  cron_expression?: string
-  enabled?: boolean
-  max_results?: number
-  auto_recover?: boolean
 }
 
 // Payment types

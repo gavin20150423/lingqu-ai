@@ -146,6 +146,11 @@ func TestPromptAuditMutationAuditRoutesHaveStableActionsAndOmitBodies(t *testing
 	}
 }
 
+func TestMediaStorageAuditNeverStoresCredentials(t *testing.T) {
+	require.Contains(t, auditBodyOmittedRoutes, "PUT /api/v1/admin/media-library/storage")
+	require.Contains(t, auditBodyOmittedRoutes, "POST /api/v1/admin/media-library/storage/test")
+}
+
 func TestPasskeyLoginAuditUsesCanonicalLoginActionAndOmitsCredentialBody(t *testing.T) {
 	route := "POST /api/v1/auth/passkey/login/finish"
 	require.Equal(t, service.AuditActionLogin, auditActionOverrides[route])

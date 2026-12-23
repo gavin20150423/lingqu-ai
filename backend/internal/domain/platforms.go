@@ -55,7 +55,7 @@ var platformList = []PlatformSpec{
 	{ID: PlatformOllamaCloud, DisplayName: "Ollama Cloud", Gateway: PlatformGatewayOpenAI},
 	// 本地扩展：XiaoAPI 视频平台。登记在末尾（展示顺序最后），不声明 CNProvider
 	// 与 LiteLLMProvider——它是视频适配器，不是 LLM 供应商，也没有定价目录。
-	{ID: PlatformXiaoAPI, DisplayName: "XiaoAPI", Gateway: PlatformGatewayXiao},
+	{ID: PlatformXiaoAPI, DisplayName: "Video", Gateway: PlatformGatewayXiao},
 }
 
 var platformIndex = func() map[string]int {

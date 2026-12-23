@@ -950,7 +950,11 @@ func (s *OpenAIGatewayService) proxyResponsesWebSocketV2Passthrough(
 				reasoningEffort = *current
 			}
 			startedAt := time.Now()
-			timeout := s.openAIFirstOutputTimeoutForContext(ctx, reasoningEffort, startedAt)
+			timeoutCtx := ctx
+			if hooks != nil && hooks.SubPilotTurnContext != nil {
+				timeoutCtx = hooks.SubPilotTurnContext()
+			}
+			timeout := s.openAIFirstOutputTimeoutForContext(timeoutCtx, reasoningEffort, startedAt)
 			if timeout <= 0 {
 				timeout = s.openAIWSPassthroughIdleTimeout()
 			}

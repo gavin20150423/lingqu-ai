@@ -59,6 +59,70 @@ describe('MonitorTimeline', () => {
     expect(bars[1].classes()).toContain('monitor-timeline__bar--bad')
   })
 
+  it('spreads only actual observations across the chart and presents seconds for longer requests', async () => {
+    const wrapper = mount(MonitorTimeline, {
+      props: {
+        countdownSeconds: 0,
+        buckets: [
+          { ...point('2026-08-05T09:46:00Z'), latency_ms: 12031 },
+          { ...point('2026-08-05T09:45:00Z', 'error'), latency_ms: null },
+        ],
+      },
+    })
+
+    expect(wrapper.get('.monitor-timeline__bars').attributes('style')).toContain('repeat(2,')
+    const bars = wrapper.findAll('.monitor-timeline__bar')
+    expect(bars[0].attributes('aria-label')).toContain('异常')
+    expect(bars[0].attributes('aria-label')).not.toContain('毫秒')
+    await bars[1].trigger('mouseenter')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('12.03 秒')
+  })
+
+  it('allows keyboard inspection and does not join samples across a missing measurement', async () => {
+    const wrapper = mount(MonitorTimeline, {
+      props: {
+        countdownSeconds: 0,
+        buckets: [
+          { ...point('2026-08-05T09:43:00Z'), latency_ms: 3200 },
+          { ...point('2026-08-05T09:44:00Z', 'error'), latency_ms: null, ping_latency_ms: null },
+          { ...point('2026-08-05T09:45:00Z'), ping_latency_ms: 2100 },
+        ],
+      },
+    })
+    expect(wrapper.findAll('.plot .dot')).toHaveLength(4)
+    const slider = wrapper.get('[role="slider"]')
+    await slider.trigger('focus')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('2.10 秒')
+    await slider.trigger('keydown.left')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('异常')
+    expect(slider.attributes('aria-valuenow')).toBe('2')
+    await slider.trigger('keydown.home')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('3.20 秒')
+    await slider.trigger('keydown.esc')
+    expect(wrapper.find('[role="tooltip"]').exists()).toBe(false)
+  })
+
+  it('keeps the latest checks inspectable without drawing a graph in each table row', async () => {
+    const wrapper = mount(MonitorTimeline, {
+      props: {
+        compact: true, countdownSeconds: 0, length: 2,
+        buckets: [
+          point('2026-08-05T09:46:00Z', 'error'),
+          point('2026-08-05T09:44:00Z'),
+          point('2026-08-05T09:45:00Z', 'degraded'),
+        ],
+      },
+    })
+    expect(wrapper.find('.plot').exists()).toBe(false)
+    expect(wrapper.find('.monitor-timeline__meta').exists()).toBe(false)
+    expect(wrapper.findAll('.monitor-timeline__bar')).toHaveLength(2)
+    const slider = wrapper.get('[role="slider"]')
+    await slider.trigger('focus')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('异常')
+    await slider.trigger('keydown.left')
+    expect(wrapper.get('[role="tooltip"]').text()).toContain('波动')
+  })
+
   it('shows a probe-specific empty state before the first check', () => {
     const wrapper = mount(MonitorTimeline, {
       props: {

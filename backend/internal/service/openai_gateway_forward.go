@@ -963,10 +963,13 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 			)
 			return true
 		}
-		retryBudget := s.openAIWSRetryTotalBudget()
+		retryBudget := serviceBudgetForOpenAIWS(ctx, s.openAIWSRetryTotalBudget())
 		retryStartedAt := time.Now()
 	wsRetryLoop:
 		for attempt := 1; attempt <= maxAttempts; attempt++ {
+			if SubPilotRetryBudgetExhausted(ctx) {
+				return nil, errOpenAIPilotHeaderTimeout
+			}
 			wsAttempts = attempt
 			wsResult, wsErr = s.forwardOpenAIWSV2(
 				ctx,
@@ -1109,7 +1112,8 @@ func (s *OpenAIGatewayService) Forward(ctx context.Context, c *gin.Context, acco
 		reasoningEffortValue = *reasoningEffort
 	}
 	firstOutputTimeout := time.Duration(0)
-	if reqStream && account.Platform == PlatformOpenAI {
+	_, hasPilotBudget := subPilotRetryRemainingAt(ctx, startTime)
+	if (reqStream && account.Platform == PlatformOpenAI) || SubPilotAttemptTimeoutFromContext(ctx) > 0 || hasPilotBudget {
 		firstOutputTimeout = s.openAIFirstOutputTimeoutForContext(ctx, reasoningEffortValue, startTime)
 	}
 

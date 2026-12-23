@@ -13,6 +13,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/xai"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/google/wire"
 	"github.com/redis/go-redis/v9"
 	"go.uber.org/zap"
@@ -487,9 +488,18 @@ func ProvideDeferredService(accountRepo AccountRepository, timingWheel *TimingWh
 
 // ProvideConcurrencyService creates ConcurrencyService and starts slot cleanup worker.
 func ProvideConcurrencyService(cache ConcurrencyCache, accountRepo AccountRepository, cfg *config.Config) *ConcurrencyService {
+	return provideConcurrencyService(cache, accountRepo, cfg, &release.ProcessTasks)
+}
+
+func provideConcurrencyService(cache ConcurrencyCache, accountRepo AccountRepository, cfg *config.Config, tasks *release.Background) *ConcurrencyService {
 	svc := NewConcurrencyService(cache)
-	if err := svc.CleanupStaleProcessSlots(context.Background()); err != nil {
-		logger.LegacyPrintf("service.concurrency", "Warning: startup cleanup stale process slots failed: %v", err)
+	// An overlapping standby must not purge another generation's live user
+	// and account slots. Normal releases and the existing TTL sweep reclaim them.
+	if tasks.Begin() {
+		if err := svc.CleanupStaleProcessSlots(context.Background()); err != nil {
+			logger.LegacyPrintf("service.concurrency", "Warning: startup cleanup stale process slots failed: %v", err)
+		}
+		tasks.Done()
 	}
 	if cfg != nil {
 		svc.SetAccountLoadBatchCacheTTL(time.Duration(cfg.Gateway.Scheduling.LoadBatchCacheTTLMS) * time.Millisecond)
@@ -666,27 +676,6 @@ func ProvideIdempotencyCleanupService(repo IdempotencyRepository, cfg *config.Co
 // ProvideGeminiCachedContentService creates GeminiCachedContentService and starts its mutation recovery loop.
 func ProvideGeminiCachedContentService(repo GeminiCachedContentRepository, compat *GeminiMessagesCompatService, cfg *config.Config) *GeminiCachedContentService {
 	svc := NewGeminiCachedContentService(repo, compat, cfg)
-	svc.Start()
-	return svc
-}
-
-// ProvideScheduledTestService creates ScheduledTestService.
-func ProvideScheduledTestService(
-	planRepo ScheduledTestPlanRepository,
-	resultRepo ScheduledTestResultRepository,
-) *ScheduledTestService {
-	return NewScheduledTestService(planRepo, resultRepo)
-}
-
-// ProvideScheduledTestRunnerService creates and starts ScheduledTestRunnerService.
-func ProvideScheduledTestRunnerService(
-	planRepo ScheduledTestPlanRepository,
-	scheduledSvc *ScheduledTestService,
-	accountTestSvc *AccountTestService,
-	rateLimitSvc *RateLimitService,
-	cfg *config.Config,
-) *ScheduledTestRunnerService {
-	svc := NewScheduledTestRunnerService(planRepo, scheduledSvc, accountTestSvc, rateLimitSvc, cfg)
 	svc.Start()
 	return svc
 }
@@ -1027,8 +1016,6 @@ var ProviderSet = wire.NewSet(
 	ProvideIdempotencyCoordinator,
 	ProvideSystemOperationLockService,
 	ProvideIdempotencyCleanupService,
-	ProvideScheduledTestService,
-	ProvideScheduledTestRunnerService,
 	NewGroupCapacityService,
 	NewChannelService,
 	wire.Bind(new(ChannelCacheInvalidator), new(*ChannelService)),
@@ -1172,9 +1159,10 @@ func ProvideChannelMonitorRunner(
 
 // ProvideChannelMonitorV2Service wires settings for user-facing privacy flags
 // (e.g. hide RPM/TPM throughput).
-func ProvideChannelMonitorV2Service(repo ChannelMonitorV2Repository, settingService *SettingService) *ChannelMonitorV2Service {
+func ProvideChannelMonitorV2Service(repo ChannelMonitorV2Repository, settingService *SettingService, db *sql.DB, keys APIKeyRepository, cfg *config.Config) *ChannelMonitorV2Service {
 	svc := NewChannelMonitorV2Service(repo)
 	svc.SetRuntimeReader(settingService)
+	svc.Quality = newQualityMonitor(db, keys, svc, cfg.Server.Port)
 	return svc
 }
 

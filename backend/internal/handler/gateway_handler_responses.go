@@ -105,7 +105,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	// 混合请求同样按 token 计费（外加图片部分），其 token 利润保护不因请求体
 	// 里的任何工具声明（含 Codex 被动 image_gen namespace）而关闭。生图意图
 	// 仅用于能力路由与图片计费；独立图片/视频端点才在利润门范围之外。
-	requestCtx, pricingAt := service.WithGatewayTokenRequestPricing(requestCtx)
+	requestCtx, pricingAt := service.WithGatewayTokenRequestPricingAt(requestCtx, requestStart)
 	// body 已在本函数开头用 gjson.ValidBytes 校验过，之后只经过 sjson 改写
 	// （applyOpenAIReasoningEffortPolicyForRequest），合法性保持，因此走跳过校验的
 	// 变体，避免对同一份字节再全量校验一次。
@@ -236,6 +236,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 	schedAPIKey := apiKey
 	schedChannelMapping := channelMapping
 	schedReqModel := reqModel
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 
 	for {
 		if failoverClientGone(c) {
@@ -250,6 +252,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				selectCtx = maskedCtx
 			}
 		}
+		pilot.release(c.Request.Context())
 		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(selectCtx, schedAPIKey.GroupID, selectionSessionHash, schedReqModel, fs.FailedAccountIDs, "", int64(0))
 		if err != nil {
 			if failoverClientGone(c) {
@@ -295,6 +298,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				return
 			}
 		}
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.responsesSecurityAuditError) {
 			return
@@ -544,6 +548,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
 			}
 			h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+				Pilot:              pilot.takeSuccess(),
+				PilotSessionKey:    sessionHash,
 				Result:             delegatedResult,
 				APIKey:             apiKey,
 				Account:            account,
@@ -574,7 +580,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 			sessionID := service.ExtractClientSessionID(c)
 			stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
 			channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
-			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+			outcome := pilot.takeSuccess()
+			h.submitUsageRecordTask(outcome.usageContext(c.Request.Context(), h.gatewayService, account), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
 					QuotaPlatform:      quotaPlatform,
@@ -588,7 +595,8 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					UserAgent:          userAgent,
 					IPAddress:          clientIP,
 					RequestPayloadHash: requestPayloadHash,
-					SubPilotLeaseID:    selection.SubPilotLeaseID,
+					SubPilotLeaseID:    outcome.leaseID,
+					SubPilotRequestID:  outcome.requestID,
 					SubPilotSessionKey: sessionHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
@@ -605,7 +613,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
-				h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, sessionHash, reqStream, failoverErr, err)
+				pilot.fail(c, apiKey, reqModel, sessionHash, reqStream, err)
 				// Can't failover if streaming content already sent
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleResponsesFailoverExhausted(c, failoverErr, true)
@@ -623,7 +631,7 @@ func (h *GatewayHandler) Responses(c *gin.Context) {
 					return
 				}
 			}
-			h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, sessionHash, reqStream, nil, err)
+			pilot.fail(c, apiKey, reqModel, sessionHash, reqStream, err)
 			upstreamErrorAlreadyCommunicated := compositePoolDelegatedForwardErrorAlreadyCommunicated(c, delegated, writerSizeBeforeForward, err)
 			wroteFallback := false
 			if !upstreamErrorAlreadyCommunicated {

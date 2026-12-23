@@ -5,6 +5,8 @@ export default {
     userId: '用户 ID',
     assignedAdminId: '客服 ID',
     unreadCount: '{count} 条未读',
+    alertTitle: '工单有新消息',
+    alertAction: '查看未读工单',
     createConversation: '新建工单',
     empty: '暂无工单',
     emptyDescription: '当前筛选条件下没有工单',

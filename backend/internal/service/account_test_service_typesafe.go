@@ -9,6 +9,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/typesafe"
 	"github.com/gin-gonic/gin"
+	"github.com/tidwall/gjson"
 )
 
 const (
@@ -89,6 +90,10 @@ func (s *AccountTestService) testTypeSafeAccountConnection(c *gin.Context, accou
 	decoded, err := typesafe.DecodeSystemOneResponse(resp.Body)
 	if err != nil {
 		return s.sendErrorAndEnd(c, fmt.Sprintf("Invalid System One response: %s", err.Error()))
+	}
+	if c.GetBool(accountTestDelegatedProbeKey) && (gjson.GetBytes(decoded.Body, "error").Type != gjson.Null ||
+		gjson.GetBytes(decoded.Body, "answers."+typeSafeTestQuestionID).Type == gjson.Null) {
+		return s.sendErrorAndEnd(c, "System One probe returned no answer")
 	}
 	s.sendEvent(c, TestEvent{Type: "content", Text: truncateString(string(decoded.Body), typeSafeTestMaxPreviewBytes)})
 	s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})

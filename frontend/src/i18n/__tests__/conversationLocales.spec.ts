@@ -60,6 +60,8 @@ const adminConversationKeys = [
   'userId',
   'assignedAdminId',
   'unreadCount',
+  'alertTitle',
+  'alertAction',
   'createConversation',
   'empty',
   'emptyDescription',

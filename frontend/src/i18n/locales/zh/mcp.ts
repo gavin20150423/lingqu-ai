@@ -6,6 +6,7 @@ export default {
   endpoint: '服务地址',
   copyEndpoint: '复制地址',
   connectionLoading: '正在加载服务地址…',
+  disabled: '本站暂未开放 MCP 连接，已有授权仍可在下方管理。',
   connectionLoadFailed: '无法加载 MCP 服务地址，请重试。',
   connectStep1: '在 AI 客户端中添加远程 MCP 服务，并填写此服务地址。',
   connectStep2: '选择连接或登录，客户端会在浏览器中打开本平台。',

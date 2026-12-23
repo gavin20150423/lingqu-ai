@@ -428,8 +428,9 @@ func TestBuildUpstreamModelsRequestsForAPIKeyAccounts(t *testing.T) {
 		Platform: PlatformXiaoAPI,
 		Type:     AccountTypeAPIKey,
 		Credentials: map[string]any{
-			"api_key":  "video-key",
-			"base_url": "https://api.video.aistarslab.com/openai",
+			"api_key":                      "video-key",
+			XiaoVideoProtocolCredentialKey: XiaoVideoProtocolOpenAISora,
+			"base_url":                     "https://api.video.aistarslab.com/openai",
 		},
 	})
 	require.NoError(t, err)
@@ -453,8 +454,9 @@ func TestFetchUpstreamSupportedModelsSupportsXiaoVideo(t *testing.T) {
 		Type:        AccountTypeAPIKey,
 		Concurrency: 3,
 		Credentials: map[string]any{
-			"api_key":  "video-key",
-			"base_url": "https://api.video.aistarslab.com/openai",
+			"api_key":                      "video-key",
+			XiaoVideoProtocolCredentialKey: XiaoVideoProtocolOpenAISora,
+			"base_url":                     "https://api.video.aistarslab.com/openai",
 		},
 	})
 	require.NoError(t, err)

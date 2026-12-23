@@ -1,15 +1,22 @@
-import type { ApiKey } from '@/types'
+import type { ApiKey, Group } from '@/types'
 
 /**
- * The image workbench is backed by the OpenAI images protocol. Keep unrelated
- * protocol groups (Grok, Claude, video/xiaoapi, etc.) out even when their
- * group happens to carry stale image pricing flags.
+ * Legacy canvas tools only speak the OpenAI images protocol.
  */
 export function isImageCreationKey(key: Pick<ApiKey, 'status' | 'group'>): boolean {
   return key.status === 'active' &&
     key.group?.status === 'active' &&
     key.group.platform === 'openai' &&
     key.group.allow_image_generation === true
+}
+
+export function isWorkshopGroup(group?: Pick<Group, 'platform' | 'status' | 'allow_image_generation'>): boolean {
+  return group?.status === 'active' && group.allow_image_generation === true &&
+    ['openai', 'grok', 'gemini'].includes(group.platform)
+}
+
+export function isWorkshopKey(key: Pick<ApiKey, 'status' | 'group'>): boolean {
+  return key.status === 'active' && isWorkshopGroup(key.group)
 }
 
 /** Text generation uses the standard OpenAI-compatible group route. */

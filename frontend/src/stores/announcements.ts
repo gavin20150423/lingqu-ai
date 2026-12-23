@@ -3,7 +3,7 @@ import { ref, computed } from 'vue'
 import { announcementsAPI } from '@/api'
 import type { UserAnnouncement } from '@/types'
 
-const THROTTLE_MS = 20 * 60 * 1000 // 20 minutes
+const THROTTLE_MS = 2 * 60 * 1000 // Share the refresh budget across the workspace timer, focus and navigation.
 
 export const useAnnouncementStore = defineStore('announcements', () => {
   // State
@@ -131,14 +131,19 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     }
   }
 
-  function reset() {
+  // Admin edits may change visibility. Never copy admin records into the user-facing list.
+  function invalidateList() {
     fetchGeneration++
     announcements.value = []
     lastFetchTime.value = 0
-    shownPopupIds = new Set()
     popupQueue.value = []
     currentPopup.value = null
     loading.value = false
+  }
+
+  function reset() {
+    invalidateList()
+    shownPopupIds = new Set()
   }
 
   return {
@@ -150,6 +155,7 @@ export const useAnnouncementStore = defineStore('announcements', () => {
     unreadCount,
     // Actions
     fetchAnnouncements,
+    invalidateList,
     openPopup,
     dismissPopup,
     markAsRead,

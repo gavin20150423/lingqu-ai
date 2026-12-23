@@ -56,6 +56,7 @@ type UsageStats struct {
 
 // UsageService 使用统计服务
 type UsageService struct {
+	chatMetrics          chatModelMetricsCache
 	usageRepo            UsageLogRepository
 	userRepo             UserRepository
 	entClient            *dbent.Client
@@ -65,6 +66,7 @@ type UsageService struct {
 // NewUsageService 创建使用统计服务实例
 func NewUsageService(usageRepo UsageLogRepository, userRepo UserRepository, entClient *dbent.Client, authCacheInvalidator APIKeyAuthCacheInvalidator) *UsageService {
 	return &UsageService{
+		chatMetrics:          newChatModelMetricsCache(),
 		usageRepo:            usageRepo,
 		userRepo:             userRepo,
 		entClient:            entClient,

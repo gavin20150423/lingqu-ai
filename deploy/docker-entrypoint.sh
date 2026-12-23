@@ -20,4 +20,7 @@ if [ "${1#-}" != "$1" ]; then
     set -- /app/sub2api "$@"
 fi
 
+if [ "${GAVIN_MANAGED_RELEASE:-0}" = "1" ] && [ "$#" = "1" ] && [ "$1" = "/app/sub2api" ]; then
+    exec /app/gavin-release serve
+fi
 exec "$@"

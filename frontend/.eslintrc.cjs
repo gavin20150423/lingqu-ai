@@ -18,6 +18,14 @@ module.exports = {
     "plugin:vue/vue3-essential",
     "plugin:@typescript-eslint/recommended",
   ],
+  overrides: [
+    {
+      // Gallery maintenance scripts run directly in Node's CommonJS loader.
+      files: ["tools/*.cjs"],
+      parserOptions: { sourceType: "script" },
+      rules: { "@typescript-eslint/no-var-requires": "off" },
+    },
+  ],
   rules: {
     "no-constant-condition": "off",
     "no-mixed-spaces-and-tabs": "off",

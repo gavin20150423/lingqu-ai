@@ -165,6 +165,27 @@ describe('admin UsageTable tooltip', () => {
     }
   })
 
+  it('renders first-token and total latency with their health colours', () => {
+    const wrapper = mount(UsageTable, {
+      props: {
+        data: [{ ...baseImageRow, first_token_ms: 12, duration_ms: 345 }],
+        loading: false,
+        columns: [{ key: 'latency', label: 'Latency' }],
+      },
+      global: { stubs: { DataTable: DataTableStub, EmptyState: true, Icon: true, Teleport: true } },
+    })
+    const bars = wrapper.findAll('.bg-gradient-to-b')
+    expect(bars).toHaveLength(1)
+    const text = bars[0].element.parentElement?.textContent
+    expect(text).toContain('usage.latencyFirstToken')
+    expect(text).toContain('usage.latencyDuration')
+    expect(text).toContain('12ms')
+    expect(text).toContain('345ms')
+    expect(bars[0].classes()).toContain('from-emerald-500')
+    expect(bars[0].classes()).toContain('to-emerald-500')
+    wrapper.unmount()
+  })
+
   it('shows output TPS in the latency cell using total duration', () => {
     const row = { ...baseImageRow, image_count: 0, billing_mode: 'token', output_tokens: 1000, duration_ms: 20_000, first_token_ms: 10_000 }
     const wrapper = mount(UsageTable, {

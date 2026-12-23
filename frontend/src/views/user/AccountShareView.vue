@@ -1,6 +1,6 @@
 <template>
   <UserWorkspaceLayout>
-    <div class="mx-auto flex w-full max-w-[1680px] flex-col gap-5">
+    <div class="flex w-full min-w-0 flex-col gap-5">
       <div class="lg:hidden">
         <h1 class="text-2xl font-semibold text-gray-950 dark:text-white">账号广场</h1>
         <p class="mt-1 text-sm text-gray-500 dark:text-dark-300">预约不会仅靠页面等待在后台激活；下一次使用绑定 Key 发出 API 请求时，系统会按顺序尝试激活并接续。</p>

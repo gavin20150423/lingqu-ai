@@ -784,6 +784,18 @@ export default {
 
   // Redeem
   redeem: {
+    activate: '兑换权益',
+    activateDescription: '兑换后，余额、并发额度或订阅将直接添加到当前账户。',
+    apply: '立即兑换',
+    paste: '粘贴',
+    pasteFailed: '无法读取剪贴板，请手动粘贴兑换码。',
+    changes: '兑换与调整记录',
+    source: '兑换码或来源',
+    change: '变动',
+    date: '时间',
+    kind: '项目',
+    concurrencyLimit: '并发上限',
+    refreshHistory: '刷新记录',
     title: '兑换码',
     description: '输入兑换码以充值余额或增加并发数',
     currentBalance: '当前余额',

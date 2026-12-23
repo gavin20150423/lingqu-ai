@@ -152,7 +152,7 @@ func (h *OpenAIGatewayHandler) GrokRealtime(c *gin.Context) {
 		}
 	}
 	if result := grokRealtimeBillingResult(model, elapsed, audioObserved); result != nil {
-		h.recordGrokVoiceUsage(c, apiKey, selection.Account, subscription, "realtime", nil, result)
+		h.recordGrokVoiceUsage(c, apiKey, selection.Account, subscription, "realtime", nil, result, nil)
 	}
 }
 
@@ -255,7 +255,10 @@ func (h *OpenAIGatewayHandler) GrokVoice(c *gin.Context, endpoint string) {
 	reqLog := requestLogger(c, "handler.openai_gateway.grok_voice", zap.String("endpoint", endpoint))
 	selectionModel := "grok-4.5"
 
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for attempts := 0; attempts < 4; attempts++ {
+		pilot.release(c.Request.Context())
 		selection, _, selectErr := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -278,6 +281,7 @@ func (h *OpenAIGatewayHandler) GrokVoice(c *gin.Context, endpoint string) {
 			}
 			return
 		}
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
@@ -302,9 +306,10 @@ func (h *OpenAIGatewayHandler) GrokVoice(c *gin.Context, endpoint string) {
 			return h.gatewayService.ForwardGrokVoice(c.Request.Context(), c, account, endpoint, body, contentType)
 		}()
 		if forwardErr == nil {
-			h.recordGrokVoiceUsage(c, apiKey, account, subscription, endpoint, body, result)
+			h.recordGrokVoiceUsage(c, apiKey, account, subscription, endpoint, body, result, &pilot)
 			return
 		}
+		pilot.fail(c, apiKey, selectionModel, "", false, forwardErr)
 		var failoverErr *service.UpstreamFailoverError
 		if errors.As(forwardErr, &failoverErr) && failoverErr.ShouldRetryNextAccount() {
 			failed[account.ID] = struct{}{}
@@ -328,6 +333,7 @@ func (h *OpenAIGatewayHandler) recordGrokVoiceUsage(
 	endpoint string,
 	body []byte,
 	result *service.OpenAIForwardResult,
+	pilot *openAIPilotAttempt,
 ) {
 	if h == nil || c == nil || apiKey == nil || account == nil || result == nil {
 		return
@@ -357,8 +363,14 @@ func (h *OpenAIGatewayHandler) recordGrokVoiceUsage(
 	}
 
 	channelUsageFields := clientRequestedUsageFields(c, service.ChannelMappingResult{}, model, result.UpstreamModel)
+	var outcome openAIPilotOutcome
+	if pilot != nil {
+		outcome = pilot.takeSuccess()
+	}
 	h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
+			SubPilotLeaseID:    outcome.leaseID,
+			SubPilotRequestID:  outcome.requestID,
 			Result:             result,
 			APIKey:             apiKey,
 			User:               apiKey.User,

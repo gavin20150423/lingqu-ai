@@ -1,0 +1,3 @@
+ALTER TABLE subpilot_channel_configs
+	ADD COLUMN IF NOT EXISTS probe_prompt TEXT NOT NULL DEFAULT '',
+	ADD COLUMN IF NOT EXISTS probe_as_claude_code BOOLEAN NOT NULL DEFAULT FALSE;

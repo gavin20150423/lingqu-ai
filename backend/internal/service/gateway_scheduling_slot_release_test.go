@@ -29,7 +29,7 @@ func TestGatewayServiceNewSelectionResultReleasesSlotOnHydrationError(t *testing
 
 // hydrate 成功时不能提前释放槽位，ReleaseFunc 应原样交给调用方。
 func TestGatewayServiceNewSelectionResultKeepsReleaseOnSuccess(t *testing.T) {
-	account := &Account{ID: 42, Platform: PlatformAnthropic}
+	account := &Account{ID: 42, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true}
 	cache := &snapshotHydrationCache{
 		accounts: map[int64]*Account{account.ID: account},
 	}
@@ -46,5 +46,19 @@ func TestGatewayServiceNewSelectionResultKeepsReleaseOnSuccess(t *testing.T) {
 	require.NotNil(t, selection.ReleaseFunc)
 
 	selection.ReleaseFunc()
+	require.Equal(t, 1, released)
+}
+
+// The cached account may have been disabled after selecting its snapshot.
+func TestGatewayServiceNewSelectionResultReleasesSlotWhenDisabledDuringHydration(t *testing.T) {
+	account := &Account{ID: 42, Platform: PlatformAnthropic, Status: StatusActive, Schedulable: true}
+	cache := &snapshotHydrationCache{accounts: map[int64]*Account{account.ID: {
+		ID: account.ID, Platform: account.Platform, Status: StatusActive, Schedulable: false,
+	}}}
+	svc := &GatewayService{schedulerSnapshot: NewSchedulerSnapshotService(cache, nil, nil, nil, nil)}
+	released := 0
+	selection, err := svc.newSelectionResult(context.Background(), nil, account, true, func() { released++ }, nil)
+	require.ErrorIs(t, err, ErrNoAvailableAccounts)
+	require.Nil(t, selection)
 	require.Equal(t, 1, released)
 }

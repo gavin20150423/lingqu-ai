@@ -6,9 +6,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"time"
-
-	"github.com/Wei-Shaw/sub2api/internal/config"
 )
 
 func (s *GatewayService) subPilotClient() *subPilotClient {
@@ -33,19 +30,25 @@ func (s *GatewayService) trySubPilotRecommend(ctx context.Context, groupID *int6
 	if client == nil || groupID == nil || requestedModel == "" {
 		return nil, false, nil
 	}
+	dispatchCtx := ctx
+	if client.embedded {
+		dispatchCtx = s.channelService.pilotPurchaseContext(ctx, *groupID, platform, requestedModel, accounts)
+	}
 	localExcluded := cloneSubPilotExcludedIDs(excludedIDs)
 	for {
 		req := newSubPilotSelectRequest(ctx, platform, *groupID, requestedModel, sessionKey)
 		req.ExcludedAccountIDs = subPilotExcludedAccountIDs(localExcluded)
-		rec, handled, err := client.recommendAccountWithOwnership(ctx, req)
+		rec, handled, err := client.recommendAccountWithOwnership(dispatchCtx, req)
 		if err != nil || !handled {
 			return nil, handled, err
 		}
 		if rec == nil {
 			return nil, true, ErrNoAvailableAccounts
 		}
+		mergeSubPilotExcludedIDs(localExcluded, rec.ClientDeniedIDs)
+		mergeSubPilotExcludedIDs(excludedIDs, rec.ClientDeniedIDs)
 		if rec.AccountID <= 0 {
-			if subPilotDecisionIsExclusive(rec.Decision) {
+			if rec.StopFallback || subPilotDecisionIsExclusive(rec.Decision) {
 				return nil, true, ErrNoAvailableAccounts
 			}
 			mergeSubPilotExcludedIDs(excludedIDs, localExcluded)
@@ -63,12 +66,12 @@ func (s *GatewayService) trySubPilotRecommend(ctx context.Context, groupID *int6
 		account := s.validateSubPilotGatewayAccount(ctx, rec.AccountID, groupID, platform, requestedModel, accounts, useMixed, rec.LastResort)
 		if account == nil {
 			releaseSubPilotRecommendation(client, rec)
+			localExcluded[rec.AccountID] = struct{}{}
 			if rec.LastResort {
 				mergeSubPilotExcludedIDs(excludedIDs, localExcluded)
 				logSubPilotNativeFallback("gateway", groupID, requestedModel, rec.Decision, "last_resort_account_rejected", len(localExcluded))
 				return nil, false, nil
 			}
-			localExcluded[rec.AccountID] = struct{}{}
 			continue
 		}
 		result, acquireErr := s.tryAcquireAccountSlot(ctx, account.ID, account.Concurrency)
@@ -98,7 +101,7 @@ func (s *GatewayService) trySubPilotRecommend(ctx context.Context, groupID *int6
 			continue
 		}
 		if !rec.LastResort && sessionKey != "" && s.cache != nil {
-			_ = s.cache.SetSessionAccountID(ctx, derefGroupID(groupID), sessionKey, account.ID, stickySessionTTL)
+			_ = s.bindGatewayStickySessionDuringSelection(ctx, groupID, sessionKey, account.ID)
 		}
 		selection, selectionErr := s.newSelectionResult(ctx, groupID, account, true, result.ReleaseFunc, nil)
 		if selectionErr != nil {
@@ -124,47 +127,37 @@ func (s *GatewayService) validateSubPilotGatewayAccount(ctx context.Context, acc
 	}
 
 	loadedDirectly := false
-	if account == nil && lastResort && s.accountRepo != nil {
+	if lastResort && s.accountRepo != nil && (account == nil || s.schedulerSnapshot != nil) {
 		fresh, err := s.accountRepo.GetByID(ctx, accountID)
-		if err != nil || fresh == nil {
+		if err != nil || fresh == nil || fresh.ID != accountID {
 			return nil
 		}
 		account = fresh
 		loadedDirectly = true
 	}
-	if account == nil {
+	if !isSubPilotHardEligibleAccount(account) || !s.gatewayAccountVisible(ctx, account, groupID) {
 		return nil
 	}
-
+	if (loadedDirectly || len(account.GroupIDs) > 0 || len(account.AccountGroups) > 0) &&
+		!s.subPilotGatewayAccountMatchesGroup(account, groupID) {
+		return nil
+	}
+	if !s.gatewaySchedulingPlatformMatchesAccount(ctx, account, platform, useMixed) ||
+		!s.gatewaySchedulingModelSupported(ctx, account, requestedModel) ||
+		s.isStickyAccountUpstreamRestricted(ctx, groupID, account, requestedModel) ||
+		!s.isGatewayAccountProfitEligible(ctx, account) {
+		return nil
+	}
 	if lastResort {
-		if !isSubPilotHardEligibleAccount(account) {
-			return nil
-		}
-		if loadedDirectly && !s.subPilotGatewayAccountMatchesGroup(account, groupID) {
-			return nil
-		}
-		if !s.isAccountAllowedForPlatform(account, platform, useMixed) {
-			return nil
-		}
-		if requestedModel != "" && !s.isModelSupportedByAccountWithContext(ctx, account, requestedModel) {
+		if s.isAccountBlockedBySchedulingThreshold(ctx, account) {
 			return nil
 		}
 		return account
 	}
-
 	if !s.isAccountSchedulableForSelection(account) {
 		return nil
 	}
-	if !s.isAccountAllowedForPlatform(account, platform, useMixed) {
-		return nil
-	}
-	if requestedModel != "" && !s.isModelSupportedByAccountWithContext(ctx, account, requestedModel) {
-		return nil
-	}
 	if !s.isAccountSchedulableForModelSelection(ctx, account, requestedModel) {
-		return nil
-	}
-	if !s.isAccountSchedulableForQuota(account) {
 		return nil
 	}
 	if !s.isAccountSchedulableForWindowCost(ctx, account, false) {
@@ -177,17 +170,14 @@ func (s *GatewayService) validateSubPilotGatewayAccount(ctx context.Context, acc
 }
 
 func (s *GatewayService) subPilotGatewayAccountMatchesGroup(account *Account, groupID *int64) bool {
-	if s != nil && s.cfg != nil && s.cfg.RunMode == config.RunModeSimple {
+	if s != nil && s.cfg.UsesSharedSimpleModePool() {
 		return account != nil
 	}
 	return s.isAccountInGroup(account, groupID)
 }
 
 func isSubPilotHardEligibleAccount(account *Account) bool {
-	if account == nil || !account.IsActive() || !account.Schedulable {
-		return false
-	}
-	return !account.AutoPauseOnExpired || account.ExpiresAt == nil || time.Now().Before(*account.ExpiresAt)
+	return account.IsSchedulableIgnoringCooldowns()
 }
 
 func (s *OpenAIGatewayService) trySubPilotRecommend(ctx context.Context, groupID *int64, platform string, sessionKey string, requestedModel string, excludedIDs map[int64]struct{}, requireCompact bool, requiredCapability OpenAIEndpointCapability, requiredTransport OpenAIUpstreamTransport, requiredImageCapability OpenAIImagesCapability, accounts []Account) (*AccountSelectionResult, bool, error) {
@@ -198,19 +188,25 @@ func (s *OpenAIGatewayService) trySubPilotRecommend(ctx context.Context, groupID
 	if client == nil || groupID == nil || requestedModel == "" {
 		return nil, false, nil
 	}
+	dispatchCtx := ctx
+	if client.embedded && !requireCompact && requiredImageCapability == "" {
+		dispatchCtx = s.channelService.pilotPurchaseContext(ctx, *groupID, normalizeOpenAICompatiblePlatform(platform), requestedModel, accounts)
+	}
 	localExcluded := cloneSubPilotExcludedIDs(excludedIDs)
 	for {
 		req := newSubPilotSelectRequest(ctx, normalizeOpenAICompatiblePlatform(platform), *groupID, requestedModel, sessionKey)
 		req.ExcludedAccountIDs = subPilotExcludedAccountIDs(localExcluded)
-		rec, handled, err := client.recommendAccountWithOwnership(ctx, req)
+		rec, handled, err := client.recommendAccountWithOwnership(dispatchCtx, req)
 		if err != nil || !handled {
 			return nil, handled, err
 		}
 		if rec == nil {
 			return nil, true, ErrNoAvailableAccounts
 		}
+		mergeSubPilotExcludedIDs(localExcluded, rec.ClientDeniedIDs)
+		mergeSubPilotExcludedIDs(excludedIDs, rec.ClientDeniedIDs)
 		if rec.AccountID <= 0 {
-			if subPilotDecisionIsExclusive(rec.Decision) {
+			if rec.StopFallback || subPilotDecisionIsExclusive(rec.Decision) {
 				return nil, true, ErrNoAvailableAccounts
 			}
 			mergeSubPilotExcludedIDs(excludedIDs, localExcluded)
@@ -228,12 +224,12 @@ func (s *OpenAIGatewayService) trySubPilotRecommend(ctx context.Context, groupID
 		account := s.validateSubPilotOpenAIAccount(ctx, rec.AccountID, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredTransport, requiredImageCapability, accounts, rec.LastResort)
 		if account == nil {
 			releaseSubPilotRecommendation(client, rec)
+			localExcluded[rec.AccountID] = struct{}{}
 			if rec.LastResort {
 				mergeSubPilotExcludedIDs(excludedIDs, localExcluded)
 				logSubPilotNativeFallback("openai", groupID, requestedModel, rec.Decision, "last_resort_account_rejected", len(localExcluded))
 				return nil, false, nil
 			}
-			localExcluded[rec.AccountID] = struct{}{}
 			continue
 		}
 		result, acquireErr := s.tryAcquireAccountSlot(ctx, account.ID, account.Concurrency)
@@ -252,7 +248,7 @@ func (s *OpenAIGatewayService) trySubPilotRecommend(ctx context.Context, groupID
 			continue
 		}
 		if !rec.LastResort && sessionKey != "" {
-			_ = s.setStickySessionAccountID(ctx, groupID, sessionKey, account.ID, openaiStickySessionTTL)
+			_ = s.bindOpenAIStickySessionDuringSelection(ctx, groupID, sessionKey, account.ID)
 		}
 		selection, selectionErr := s.newAcquiredSelectionResult(ctx, groupID, account, result.ReleaseFunc)
 		if selectionErr != nil {
@@ -278,33 +274,23 @@ func (s *OpenAIGatewayService) validateSubPilotOpenAIAccount(ctx context.Context
 	}
 
 	loadedDirectly := false
-	if account == nil && lastResort && s.accountRepo != nil {
+	if lastResort && s.accountRepo != nil && (account == nil || s.schedulerSnapshot != nil) {
 		fresh, err := s.accountRepo.GetByID(ctx, accountID)
-		if err != nil || fresh == nil {
+		if err != nil || fresh == nil || fresh.ID != accountID {
 			return nil
 		}
 		account = fresh
 		loadedDirectly = true
 	}
-	if account == nil {
+	if account == nil || !IsAccountVisibleToRequestUser(ctx, account) || !pilotAccountClientAllowed(ctx, s.cfg, groupID, account) {
 		return nil
 	}
-
+	if (loadedDirectly || len(account.GroupIDs) > 0 || len(account.AccountGroups) > 0) &&
+		!s.openAIAccountMatchesSchedulingGroup(account, groupID) {
+		return nil
+	}
 	if lastResort {
-		platform = normalizeOpenAICompatiblePlatform(platform)
-		if !isSubPilotHardEligibleAccount(account) || account.Platform != platform || !account.IsOpenAICompatible() {
-			return nil
-		}
-		if loadedDirectly && !s.openAIAccountMatchesSchedulingGroup(account, groupID) {
-			return nil
-		}
-		if requestedModel != "" && !account.IsModelSupported(requestedModel) {
-			return nil
-		}
-		if requireCompact && (!account.IsOpenAI() || openAICompactSupportTier(account) == 0) {
-			return nil
-		}
-		if !s.isOpenAIAccountTransportCompatible(account, requiredTransport) || !accountSupportsOpenAICapabilities(account, requiredCapability, requiredImageCapability) {
+		if !s.subPilotOpenAILastResortEligible(ctx, account, groupID, platform, requestedModel, requireCompact, requiredCapability, requiredTransport, requiredImageCapability) {
 			return nil
 		}
 		return account
@@ -315,13 +301,27 @@ func (s *OpenAIGatewayService) validateSubPilotOpenAIAccount(ctx context.Context
 		return nil
 	}
 	fresh = s.recheckSelectedOpenAIAccountFromDB(ctx, fresh, groupID, platform, requestedModel, requireCompact, requiredCapability)
-	if fresh == nil {
+	if fresh == nil || !IsAccountVisibleToRequestUser(ctx, fresh) ||
+		(s.needsUpstreamChannelRestrictionCheck(ctx, groupID) && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, fresh, requestedModel, requireCompact)) {
 		return nil
 	}
 	if !s.isOpenAIAccountTransportCompatible(fresh, requiredTransport) || !accountSupportsOpenAICapabilities(fresh, requiredCapability, requiredImageCapability) {
 		return nil
 	}
 	return fresh
+}
+
+// Last resort relaxes only the transient scheduling windows. Reuse the
+// native model, privacy, quota and pricing gates on both selection and dispatch.
+func (s *OpenAIGatewayService) subPilotOpenAILastResortEligible(ctx context.Context, account *Account, groupID *int64, platform, model string, compact bool, capability OpenAIEndpointCapability, transport OpenAIUpstreamTransport, images OpenAIImagesCapability) bool {
+	return isSubPilotHardEligibleAccount(account) &&
+		(!s.openAIGroupRequiresPrivacySet(ctx, groupID) || account.IsPrivacySet()) &&
+		isOpenAICompatibleAccountEligibleForRequest(withIgnoreAccountCooldowns(ctx), account, platform, model, compact, capability) &&
+		!s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, account) &&
+		(!s.needsUpstreamChannelRestrictionCheck(ctx, groupID) || !s.isUpstreamModelRestrictedByChannel(ctx, *groupID, account, model, compact)) &&
+		parentHealthyForShadow(account, s.parentAccountLookup(ctx)) &&
+		s.isOpenAIAccountTransportCompatible(account, transport) &&
+		accountSupportsOpenAICapabilities(account, capability, images)
 }
 
 func cloneSubPilotExcludedIDs(excludedIDs map[int64]struct{}) map[int64]struct{} {
@@ -377,6 +377,69 @@ func subPilotExcludedAccountIDs(excludedIDs map[int64]struct{}) []string {
 	return result
 }
 
+// A stateful first turn must never acquire a lease for a different account.
+// Dispatch-disabled groups and configured fail-open errors retain the native pin.
+func (client *subPilotClient) attachPreviousResponseLease(ctx context.Context, owner *AccountSelectionResult, groupID int64, model, sessionKey string) error {
+	req := newSubPilotSelectRequest(ctx, owner.Account.Platform, groupID, model, sessionKey)
+	req.ForcedAccountID = strconv.FormatInt(owner.Account.ID, 10)
+	req.ForcedFallback = "reject"
+	rec, handled, err := client.recommendAccountWithOwnership(ctx, req)
+	if err != nil || !handled {
+		return err
+	}
+	if rec == nil {
+		return ErrNoAvailableAccounts
+	}
+	if _, denied := rec.ClientDeniedIDs[owner.Account.ID]; denied || rec.StopFallback || subPilotDecisionIsExclusive(rec.Decision) {
+		releaseSubPilotRecommendation(client, rec)
+		return ErrNoAvailableAccounts
+	}
+	if rec.AccountID == 0 {
+		// Pilot may not manage this group. An already validated native pin is
+		// still the only permitted fallback, including for a scheduled wait.
+		return nil
+	}
+	if rec.AccountID != owner.Account.ID {
+		releaseSubPilotRecommendation(client, rec)
+		return ErrNoAvailableAccounts
+	}
+	owner.SubPilotRequestID = rec.RequestID
+	owner.SubPilotLeaseID = rec.LeaseID
+	owner.SubPilotAttemptTimeout = rec.AttemptTimeout
+	owner.SubPilotRemainingBudget = rec.RemainingBudget
+	return nil
+}
+
+// AcquireSubPilotWSTurnLease gives an already admitted WebSocket turn its own
+// feedback lease. It never picks a replacement account, binds a session or takes
+// another native concurrency slot. The connection's existing admission wins if
+// the feedback service is unavailable.
+func (s *OpenAIGatewayService) AcquireSubPilotWSTurnLease(ctx context.Context, initial *AccountSelectionResult, groupID *int64, model, sessionKey string) *AccountSelectionResult {
+	if initial == nil || initial.Account == nil || initial.SubPilotLeaseID == "" || groupID == nil || model == "" || SubPilotDisabledFromContext(ctx) {
+		return nil
+	}
+	client := s.subPilotClient()
+	if client == nil || ctx == nil || ctx.Err() != nil {
+		return nil
+	}
+	req := newSubPilotSelectRequest(ctx, initial.Account.Platform, *groupID, model, sessionKey)
+	req.RequestID = generateRequestID()
+	req.ForcedAccountID = strconv.FormatInt(initial.Account.ID, 10)
+	req.ForcedFallback = "reject"
+	rec, err := client.recommendAccount(ctx, req)
+	if err != nil || rec == nil || rec.AccountID != initial.Account.ID || rec.LeaseID == "" {
+		releaseSubPilotRecommendation(client, rec)
+		return nil
+	}
+	return &AccountSelectionResult{
+		Account:                 initial.Account,
+		SubPilotRequestID:       rec.RequestID,
+		SubPilotLeaseID:         rec.LeaseID,
+		SubPilotAttemptTimeout:  rec.AttemptTimeout,
+		SubPilotRemainingBudget: rec.RemainingBudget,
+	}
+}
+
 func releaseSubPilotRecommendation(client *subPilotClient, rec *subPilotSelectResult) {
 	if client == nil || rec == nil || rec.AccountID <= 0 || rec.LeaseID == "" {
 		return
@@ -429,14 +492,12 @@ func newSubPilotSelectRequest(ctx context.Context, platform string, groupID int6
 // 已经由本仓库的 claude_code_validator（基于 User-Agent 解析）写进 context，
 // 这里只做取值映射。
 //
-// 只在确定为 Claude Code 时返回非空值：其它情况一律留空，让调度器按
-// "未提供客户端类型"处理（不过滤账号）。这样旧调度器、以及任何还没接上
-// 该字段的调用路径，行为都与之前完全一致。
+// 已接入的网关显式区分普通客户端。空值仅留给旧协议调用者。
 func subPilotClientType(ctx context.Context) string {
-	if IsClaudeCodeClient(ctx) {
+	if ctx != nil && IsClaudeCodeClient(ctx) {
 		return subPilotClientTypeClaudeCode
 	}
-	return ""
+	return subPilotClientTypeNormal
 }
 
 func subPilotReportAPIKeyID(ctx context.Context, apiKey *APIKey) string {

@@ -282,7 +282,7 @@ func newCompositePoolPolicyTestRouter(t *testing.T, in poolPolicyRouterInput) (*
 		repo, groupRepo, nil, nil, nil, nil, nil, nil, cfg, nil,
 		concurrencyService, billingService, nil, billingCache, nil,
 		in.upstream, deferred, nil, nil, nil, nil, nil, nil, nil, nil,
-		compositeResolver, nil, nil,
+		compositeResolver, nil, nil, nil,
 	)
 	openAIGateway := service.NewOpenAIGatewayService(
 		repo, nil, nil, nil, nil, nil, newStickyMemoryGatewayCache(), cfg, nil, concurrencyService,

@@ -131,10 +131,13 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 	routingStart := time.Now()
 
 	// 分组利润控制：embeddings 文本入口请求级装门并固定 pricingAt。
-	embPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
+	embPricingCtx, pricingAt := h.gatewayService.WithOpenAIRequestPricingContextAt(c.Request.Context(), apiKey.GroupID, requestStart)
 	c.Request = c.Request.WithContext(embPricingCtx)
 
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for {
+		pilot.release(c.Request.Context())
 		selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -180,6 +183,7 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 			h.errorResponse(c, cls.Status, cls.ErrType, cls.Message)
 			return
 		}
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
@@ -229,7 +233,7 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
-				h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, "", false, failoverErr, err)
+				pilot.fail(c, apiKey, reqModel, "", false, err)
 				if subPilotRetryShouldStop(c) {
 					h.handleFailoverExhausted(c, failoverErr, false)
 					return
@@ -264,7 +268,7 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 				reqLog.Warn("openai_embeddings.upstream_failover_switching", switchFields...)
 				continue
 			}
-			h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, "", false, nil, err)
+			pilot.fail(c, apiKey, reqModel, "", false, err)
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, account.GetMappedModel(reqModel), false, nil)
 			if c.Writer.Size() == writerSizeBeforeForward {
 				h.errorResponse(c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
@@ -285,7 +289,8 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 		sessionID := service.ExtractClientSessionID(c)
 
 		channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
-		h.submitOpenAIUsageRecordTask(c.Request.Context(), result, func(ctx context.Context) {
+		outcome := pilot.takeSuccess()
+		h.submitOpenAIUsageRecordTask(outcome.usageContext(c.Request.Context(), h.gatewayService, account), result, func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 				Result:             result,
 				APIKey:             apiKey,
@@ -296,7 +301,8 @@ func (h *OpenAIGatewayHandler) Embeddings(c *gin.Context) {
 				UpstreamEndpoint:   upstreamEndpoint,
 				UserAgent:          userAgent,
 				IPAddress:          clientIP,
-				SubPilotLeaseID:    selection.SubPilotLeaseID,
+				SubPilotLeaseID:    outcome.leaseID,
+				SubPilotRequestID:  outcome.requestID,
 				SubPilotSessionKey: "",
 				APIKeyService:      h.apiKeyService,
 				QuotaPlatform:      quotaPlatform,

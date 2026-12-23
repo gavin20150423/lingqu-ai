@@ -114,7 +114,14 @@ func sameAccountRetryAllowed(failoverErr *service.UpstreamFailoverError, limits 
 	// 同理，显式选入（PoolModeSameAccountRetry）的请求级瞬时错误也不得被
 	// RequestScopedTransient 一票否决：该标记的本意只是「重试用尽后不封禁账号」
 	// （如绑定显式缓存的请求，故障属于持有缓存的上游网关，与本账号健康无关）。
-	if (failoverErr.RequestScopedTransient && !failoverErr.PoolModeSameAccountRetry) ||
+	// Honor an explicit short provider delay for an identified OpenAI overload.
+	// Unspecified waits and long cooldowns still switch immediately. The caller
+	// checks the Pilot directive before this helper and bounds the wait by budget.
+	shortOverload := failoverErr.UpstreamRetryAfter > 0 &&
+		failoverErr.UpstreamRetryAfter <= maxRequestScopedRetryDelay &&
+		failoverErr.SameAccountRetryDelay == failoverErr.UpstreamRetryAfter &&
+		failoverErr.IsOpenAICapacityShed()
+	if (failoverErr.RequestScopedTransient && !failoverErr.PoolModeSameAccountRetry && !shortOverload) ||
 		((failoverErr.StatusCode == http.StatusUnauthorized || failoverErr.StatusCode == http.StatusForbidden) &&
 			!failoverErr.PoolModeSameAccountRetry) {
 		return false

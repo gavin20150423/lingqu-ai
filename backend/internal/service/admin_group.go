@@ -401,7 +401,7 @@ func normalizeUpdateGroupInputForSimpleMode(input *UpdateGroupInput) {
 	if input == nil {
 		return
 	}
-	*input = UpdateGroupInput{Name: input.Name, Description: input.Description, I18n: input.I18n}
+	*input = UpdateGroupInput{ExpectedUpdatedAt: input.ExpectedUpdatedAt, Name: input.Name, Description: input.Description, I18n: input.I18n}
 }
 
 func (s *adminServiceImpl) CreateGroup(ctx context.Context, input *CreateGroupInput) (*Group, error) {
@@ -789,6 +789,9 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 	if err := s.validateSimpleModeGroupAccess(group); err != nil {
 		return nil, err
 	}
+	if input.ExpectedUpdatedAt != nil && !group.UpdatedAt.Equal(*input.ExpectedUpdatedAt) {
+		return nil, ErrGroupVersionConflict
+	}
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && input.Platform == PlatformComposite {
 		return nil, infraerrors.BadRequest("SIMPLE_MODE_GROUP_NOT_BINDABLE", "composite groups are not supported in simple mode")
 	}
@@ -1101,7 +1104,18 @@ func (s *adminServiceImpl) UpdateGroup(ctx context.Context, id int64, input *Upd
 		}
 	}
 
-	if err := s.groupRepo.Update(ctx, group); err != nil {
+	if input.ExpectedUpdatedAt != nil {
+		repo, ok := s.groupRepo.(interface {
+			UpdateIfUnchanged(context.Context, *Group, time.Time) error
+		})
+		if !ok {
+			return nil, errors.New("group repository does not support conditional updates")
+		}
+		err = repo.UpdateIfUnchanged(ctx, group, *input.ExpectedUpdatedAt)
+	} else {
+		err = s.groupRepo.Update(ctx, group)
+	}
+	if err != nil {
 		return nil, err
 	}
 

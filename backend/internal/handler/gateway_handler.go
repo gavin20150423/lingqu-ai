@@ -126,6 +126,7 @@ func NewGatewayHandler(
 // Messages handles Claude API compatible messages endpoint
 // POST /v1/messages
 func (h *GatewayHandler) Messages(c *gin.Context) {
+	requestStart := time.Now()
 	// 从context获取apiKey和user（ApiKeyAuth中间件已设置）
 	apiKey, ok := middleware2.GetAPIKeyFromContext(c)
 	if !ok {
@@ -221,7 +222,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 
 	setOpsRequestContext(c, reqModel, reqStream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(reqStream, false)))
-	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricing(c.Request.Context())
+	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricingAt(c.Request.Context(), requestStart)
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	// 验证 model 必填
@@ -347,6 +348,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 	}
 	// 判断是否真的绑定了粘性会话：有 sessionKey 且已经绑定到某个账号
 	hasBoundSession := sessionKey != "" && sessionBoundAccountID > 0
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 
 	if platform == service.PlatformGemini {
 		fs := NewFailoverState(h.maxAccountSwitchesGemini, hasBoundSession)
@@ -356,6 +359,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 		c.Request = c.Request.WithContext(h.gatewayService.WithSingleAntigravityAccountGroupProbe(c.Request.Context(), apiKey.GroupID))
 
 		for {
+			pilot.release(c.Request.Context())
 			selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, sessionKey, reqModel, fs.FailedAccountIDs, "", int64(0)) // Gemini 不使用会话限制
 			if err != nil {
 				if failoverClientGone(c) {
@@ -399,6 +403,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					return
 				}
 			}
+			pilot.begin(c.Request.Context(), selection)
 			account := selection.Account
 			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
 				return
@@ -531,7 +536,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			if err != nil {
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
-					h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, sessionKey, reqStream, failoverErr, err)
+					pilot.fail(c, apiKey, reqModel, sessionKey, reqStream, err)
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, service.PlatformGemini, true)
@@ -549,7 +554,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						return
 					}
 				}
-				h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, sessionKey, reqStream, nil, err)
+				pilot.fail(c, apiKey, reqModel, sessionKey, reqStream, err)
 				upstreamErrorAlreadyCommunicated := gatewayForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
 				wroteFallback := false
 				if !upstreamErrorAlreadyCommunicated {
@@ -614,7 +619,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 			quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
 			sessionID := service.ExtractClientSessionID(c)
 			channelUsageFields := clientRequestedUsageFields(c, channelMapping, reqModel, result.UpstreamModel)
-			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+			outcome := pilot.takeSuccess()
+			h.submitUsageRecordTask(outcome.usageContext(c.Request.Context(), h.gatewayService, account), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
 					QuotaPlatform:      quotaPlatform,
@@ -629,7 +635,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					IPAddress:          clientIP,
 					SessionID:          sessionID,
 					RequestPayloadHash: requestPayloadHash,
-					SubPilotLeaseID:    selection.SubPilotLeaseID,
+					SubPilotLeaseID:    outcome.leaseID,
+					SubPilotRequestID:  outcome.requestID,
 					SubPilotSessionKey: sessionKey,
 					ForceCacheBilling:  forceCacheBilling,
 					APIKeyService:      h.apiKeyService,
@@ -732,6 +739,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					selectCtx = maskedCtx
 				}
 			}
+			pilot.release(c.Request.Context())
 			selection, err := h.gatewayService.SelectAccountWithLoadAwareness(selectCtx, schedAPIKey.GroupID, sessionKey, schedReqModel, fs.FailedAccountIDs, parsedReq.MetadataUserID, subject.UserID)
 			if err != nil {
 				if failoverClientGone(c) {
@@ -781,6 +789,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 					return
 				}
 			}
+			pilot.begin(c.Request.Context(), selection)
 			account := selection.Account
 			if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.anthropicSecurityAuditError) {
 				return
@@ -1141,6 +1150,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, currentAPIKey)
 					}
 					h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+						Pilot:              pilot.takeSuccess(),
+						PilotSessionKey:    sessionKey,
 						Result:             delegatedResult,
 						APIKey:             currentAPIKey,
 						Account:            account,
@@ -1185,7 +1196,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 				sessionID := service.ExtractClientSessionID(c)
 				channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
-				h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+				outcome := pilot.takeSuccess()
+				h.submitUsageRecordTask(outcome.usageContext(c.Request.Context(), h.gatewayService, account), func(ctx context.Context) {
 					if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 						Result:             result,
 						QuotaPlatform:      quotaPlatform,
@@ -1200,7 +1212,8 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						IPAddress:          clientIP,
 						SessionID:          sessionID,
 						RequestPayloadHash: requestPayloadHash,
-						SubPilotLeaseID:    selection.SubPilotLeaseID,
+						SubPilotLeaseID:    outcome.leaseID,
+						SubPilotRequestID:  outcome.requestID,
 						SubPilotSessionKey: sessionKey,
 						ForceCacheBilling:  forceCacheBilling,
 						APIKeyService:      h.apiKeyService,
@@ -1283,7 +1296,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 				}
 				var failoverErr *service.UpstreamFailoverError
 				if errors.As(err, &failoverErr) {
-					h.reportSubPilotForwardFailure(c, currentAPIKey, account, selection, reqModel, sessionKey, reqStream, failoverErr, err)
+					pilot.fail(c, currentAPIKey, reqModel, sessionKey, reqStream, err)
 					// 流式内容已写入客户端，无法撤销，禁止 failover 以防止流拼接腐化
 					if c.Writer.Size() != writerSizeBeforeForward {
 						h.handleFailoverExhausted(c, failoverErr, account.Platform, true)
@@ -1304,7 +1317,7 @@ func (h *GatewayHandler) Messages(c *gin.Context) {
 						return
 					}
 				}
-				h.reportSubPilotForwardFailure(c, currentAPIKey, account, selection, reqModel, sessionKey, reqStream, nil, err)
+				pilot.fail(c, currentAPIKey, reqModel, sessionKey, reqStream, err)
 				upstreamErrorAlreadyCommunicated := compositePoolDelegatedForwardErrorAlreadyCommunicated(c, delegated, writerSizeBeforeForward, err)
 				wroteFallback := false
 				if !upstreamErrorAlreadyCommunicated {
@@ -2320,35 +2333,6 @@ func (h *GatewayHandler) ensureForwardErrorResponse(c *gin.Context, streamStarte
 	}
 	h.handleStreamingAwareError(c, http.StatusBadGateway, "upstream_error", "Upstream request failed", streamStarted)
 	return true
-}
-
-func (h *GatewayHandler) reportSubPilotForwardFailure(c *gin.Context, apiKey *service.APIKey, account *service.Account, selection *service.AccountSelectionResult, model string, sessionKey string, stream bool, failoverErr *service.UpstreamFailoverError, err error) {
-	if h == nil || h.gatewayService == nil || selection == nil || selection.SubPilotLeaseID == "" || account == nil {
-		storeSubPilotRetryDirective(c, service.SubPilotRetryDirective{})
-		return
-	}
-	statusCode := 0
-	errorMessage := ""
-	if failoverErr != nil {
-		statusCode = failoverErr.StatusCode
-		errorMessage = service.ExtractUpstreamErrorMessage(failoverErr.ResponseBody)
-	}
-	if errorMessage == "" && err != nil {
-		errorMessage = err.Error()
-	}
-	directive := h.gatewayService.ReportSubPilotFailure(c.Request.Context(), service.SubPilotFailureInput{
-		LeaseID:       selection.SubPilotLeaseID,
-		APIKey:        apiKey,
-		Account:       account,
-		RequestID:     selection.SubPilotRequestID,
-		Model:         model,
-		SessionKey:    sessionKey,
-		StatusCode:    statusCode,
-		ErrorMessage:  errorMessage,
-		Stream:        stream,
-		QuotaPlatform: service.QuotaPlatform(c.Request.Context(), apiKey),
-	})
-	storeSubPilotRetryDirective(c, directive)
 }
 
 // gatewayForwardErrorAlreadyCommunicated reports whether a Forward implementation

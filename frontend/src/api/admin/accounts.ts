@@ -292,22 +292,46 @@ export async function toggleStatus(id: number, status: 'active' | 'inactive'): P
   return update(id, { status })
 }
 
-/**
- * Test account connectivity
- * @param id - Account ID
- * @returns Test result
- */
-export async function testAccount(id: number): Promise<{
+interface AccountTestResult {
   success: boolean
   message: string
   latency_ms?: number
-}> {
-  const { data } = await apiClient.post<{
-    success: boolean
-    message: string
-    latency_ms?: number
-  }>(`/admin/accounts/${id}/test`)
-  return data
+}
+
+// Axios buffers the probe's SSE response. Only a successful test_complete
+// confirms connectivity. Leave missing messages to the caller's localized fallback.
+function parseAccountTestEvents(stream: string): AccountTestResult {
+  const failed = { success: false, message: '' }
+  let completed = false
+  let message = ''
+  for (const block of stream.replace(/\r\n?/g, '\n').split(/\n\n+/)) {
+    const payload = block.split('\n')
+      .filter(line => line.startsWith('data:'))
+      .map(line => line.slice(5).trimStart())
+      .join('\n')
+    if (!payload || payload === '[DONE]') continue
+
+    let event: Record<string, unknown>
+    try {
+      event = JSON.parse(payload)
+    } catch {
+      return failed
+    }
+    if (typeof event?.type !== 'string') return failed
+    if (event.type === 'error' || event.error || (event.type === 'test_complete' && event.success !== true)) {
+      return { success: false, message: typeof event.error === 'string' ? event.error : '' }
+    }
+    if (event.type === 'content' && typeof event.text === 'string') message += event.text
+    if (event.type === 'test_complete') completed = true
+  }
+  return completed ? { success: true, message: message.trim() } : failed
+}
+
+/** Test account connectivity, including servers returning the original JSON result. */
+export async function testAccount(id: number): Promise<AccountTestResult> {
+  const { data } = await apiClient.post<AccountTestResult | string>(`/admin/accounts/${id}/test`)
+  if (typeof data === 'string') return parseAccountTestEvents(data)
+  return typeof data?.success === 'boolean' ? data : { success: false, message: '' }
 }
 
 /**

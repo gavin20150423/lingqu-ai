@@ -20,6 +20,7 @@ import (
 // AuthHandler handles authentication-related requests
 type AuthHandler struct {
 	cfg                  *config.Config
+	loginIPs             service.LoginIPRepository
 	authService          *service.AuthService
 	userService          *service.UserService
 	settingSvc           *service.SettingService
@@ -33,8 +34,9 @@ type AuthHandler struct {
 }
 
 // NewAuthHandler creates a new AuthHandler
-func NewAuthHandler(cfg *config.Config, authService *service.AuthService, userService *service.UserService, settingService *service.SettingService, promoService *service.PromoService, redeemService *service.RedeemService, totpService *service.TotpService, userAttributeService *service.UserAttributeService) *AuthHandler {
+func NewAuthHandler(cfg *config.Config, authService *service.AuthService, userService *service.UserService, settingService *service.SettingService, promoService *service.PromoService, redeemService *service.RedeemService, totpService *service.TotpService, userAttributeService *service.UserAttributeService, loginIPs service.LoginIPRepository) *AuthHandler {
 	return &AuthHandler{
+		loginIPs:             loginIPs,
 		cfg:                  cfg,
 		authService:          authService,
 		userService:          userService,
@@ -251,6 +253,7 @@ func (h *AuthHandler) Login(c *gin.Context) {
 
 	token, user, err := h.authService.Login(c.Request.Context(), req.Email, req.Password)
 	if err != nil {
+		h.recordLoginFailure(c, err)
 		response.ErrorFrom(c, err)
 		return
 	}
@@ -329,6 +332,7 @@ func (h *AuthHandler) Login2FA(c *gin.Context) {
 
 	// Verify the TOTP code
 	if err := h.totpService.VerifyCode(c.Request.Context(), session.UserID, req.TotpCode); err != nil {
+		h.recordLoginFailure(c, err)
 		slog.Debug("login_2fa_verify_failed",
 			"user_id", session.UserID,
 			"error", err)

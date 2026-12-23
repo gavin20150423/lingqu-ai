@@ -275,8 +275,9 @@
 </template>
 
 <script setup lang="ts">
-import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref } from 'vue'
+import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
 import { adminAPI } from '@/api/admin'
 import { useAppStore, useConversationNotificationStore } from '@/stores'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -298,6 +299,8 @@ import Pagination from '@/components/common/Pagination.vue'
 import Select from '@/components/common/Select.vue'
 
 const { t } = useI18n()
+const route = useRoute()
+const router = useRouter()
 const appStore = useAppStore()
 const conversationNotificationStore = useConversationNotificationStore()
 
@@ -319,6 +322,8 @@ const showCreateDialog = ref(false)
 const messagePaneRef = ref<HTMLElement | null>(null)
 let searchTimer: ReturnType<typeof setTimeout> | undefined
 let refreshTimer: ReturnType<typeof setInterval> | undefined
+let refreshing = false
+let disposed = false
 let conversationRequestSeq = 0
 let messageRequestSeq = 0
 
@@ -345,7 +350,7 @@ const filters = reactive<{
   status: '',
   type: '',
   priority: '',
-  unreadOnly: false,
+  unreadOnly: route.query.unread === '1',
   userId: null,
   assignedAdminId: null
 })
@@ -502,7 +507,9 @@ async function loadConversations(options: { silent?: boolean } = {}): Promise<vo
     pagination.page = result.page
     pagination.page_size = result.page_size
     pagination.pages = result.pages
-    if (selectedConversation.value && !result.items.some((item) => item.id === selectedConversation.value?.id)) {
+    // Reading a ticket removes it from the unread filter. Keep its detail
+    // open while replying, even when the next background refresh omits it.
+    if (!(options.silent && filters.unreadOnly) && selectedConversation.value && !result.items.some((item) => item.id === selectedConversation.value?.id)) {
       selectedConversation.value = null
       messages.value = []
       hasOlderMessages.value = false
@@ -519,7 +526,7 @@ async function loadConversations(options: { silent?: boolean } = {}): Promise<vo
 }
 
 async function loadUnreadCount(): Promise<void> {
-  await conversationNotificationStore.fetchUnreadCount('admin')
+  if (!disposed) await conversationNotificationStore.fetchUnreadCount('admin')
 }
 
 function isMessagePaneNearBottom(): boolean {
@@ -558,10 +565,15 @@ async function loadMessages(conversation: Conversation, options: { silent?: bool
     )
     messages.value = options.replace ? result.items : mergeMessages(messages.value, result.items)
     hasOlderMessages.value = messages.value.length < result.total
-    const readConversation = await adminAPI.conversations.markRead(conversation.id)
-    if (requestSeq !== messageRequestSeq || selectedConversation.value?.id !== conversation.id) return
-    updateConversationInList(readConversation)
-    if (options.refreshUnread !== false) await loadUnreadCount()
+    // A user may reply after listMessages resolves. Acknowledge only the
+    // messages we fetched, and never acknowledge an inactive browser tab.
+    const readID = conversation.admin_last_read_message_id ?? 0
+    if (latestMessageId && !document.hidden && result.items.some((item) => item.sender_type === 'user' && item.id > readID)) {
+      const readConversation = await adminAPI.conversations.markRead(conversation.id, latestMessageId)
+      if (requestSeq !== messageRequestSeq || selectedConversation.value?.id !== conversation.id) return
+      updateConversationInList(readConversation)
+      if (options.refreshUnread !== false) await conversationNotificationStore.refreshAfterAdminRead()
+    }
     if (shouldScrollToBottom) {
       await nextTick()
       scrollMessagePaneToBottom()
@@ -629,8 +641,17 @@ function handleSearchInput(): void {
 
 function resetAndLoad(): void {
   pagination.page = 1
+  if (!filters.unreadOnly && route.query.unread === '1') {
+    void router.replace({ query: { ...route.query, unread: undefined } })
+  }
   void loadConversations()
 }
+
+watch(() => route.query.unread, (value) => {
+  if (route.path !== '/admin/conversations' || filters.unreadOnly === (value === '1')) return
+  filters.unreadOnly = value === '1'
+  resetAndLoad()
+})
 
 function handlePageChange(page: number): void {
   pagination.page = page
@@ -648,13 +669,19 @@ async function refreshAll(): Promise<void> {
 }
 
 async function refreshLiveData(): Promise<void> {
-  await Promise.all([
-    loadConversations({ silent: true }),
-    selectedConversation.value
-      ? loadMessages(selectedConversation.value, { silent: true, refreshUnread: false })
-      : Promise.resolve()
-  ])
-  await loadUnreadCount()
+  if (refreshing || document.hidden || loading.value || messagesLoading.value || disposed) return
+  refreshing = true
+  try {
+    await Promise.all([
+      loadConversations({ silent: true }),
+      selectedConversation.value
+        ? loadMessages(selectedConversation.value, { silent: true, refreshUnread: false })
+        : Promise.resolve()
+    ])
+    await loadUnreadCount()
+  } finally {
+    refreshing = false
+  }
 }
 
 function startLiveRefresh(): void {
@@ -734,12 +761,13 @@ async function sendReply(): Promise<void> {
 }
 
 async function markSelectedRead(): Promise<void> {
-  if (!selectedConversation.value) return
+  const last = messages.value.at(-1)
+  if (!selectedConversation.value || !last) return
   markingRead.value = true
   try {
-    const conversation = await adminAPI.conversations.markRead(selectedConversation.value.id)
+    const conversation = await adminAPI.conversations.markRead(selectedConversation.value.id, last.id)
     updateConversationInList(conversation)
-    await loadUnreadCount()
+    await conversationNotificationStore.refreshAfterAdminRead()
   } catch (error) {
     appStore.showError(extractApiErrorMessage(error, t('conversations.markReadFailed')))
   } finally {
@@ -795,11 +823,16 @@ async function unassignSelected(): Promise<void> {
 
 onMounted(() => {
   void refreshAll()
-  conversationNotificationStore.startPolling('admin')
   startLiveRefresh()
+  document.addEventListener('visibilitychange', refreshLiveData)
 })
 
 onBeforeUnmount(() => {
+  disposed = true
+  document.removeEventListener('visibilitychange', refreshLiveData)
+  clearTimeout(searchTimer)
+  conversationRequestSeq++
+  messageRequestSeq++
   stopLiveRefresh()
 })
 </script>

@@ -38,7 +38,7 @@ vi.mock('@/api/admin', () => ({
       listWithEtag,
       getBatchTodayStats,
       duplicate: duplicateAccount,
-      getUpstreamBillingProbeSettings: vi.fn().mockResolvedValue({ enabled: true, interval_minutes: 30 }),
+      getUpstreamBillingProbeSettings: async () => ({ enabled: true, interval_minutes: 30 }),
       createSparkShadow,
       delete: vi.fn(),
       batchClearError: vi.fn(),
@@ -70,6 +70,7 @@ const mountView = () =>
   mount(AccountsView, {
     global: {
       stubs: {
+        RouterLink: true,
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: {
           template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
@@ -85,7 +86,6 @@ const mountView = () =>
         ReAuthAccountModal: true,
         AccountTestModal: true,
         AccountStatsModal: true,
-        ScheduledTestsPanel: true,
         SyncFromCrsModal: true,
         TempUnschedStatusModal: true,
         ErrorPassthroughRulesModal: true,
@@ -121,6 +121,17 @@ describe('admin AccountsView — 外审 F2:spark 影子创建接线', () => {
 
   afterEach(() => {
     vi.unstubAllGlobals()
+  })
+
+  it.each(['ctmoai', 'custom_json', 'native', undefined])('历史视频协议 %s 即便收到 duplicate 事件也不会请求复制', async protocol => {
+    const wrapper = mountView()
+    await flushPromises()
+    wrapper.findComponent(AccountActionMenu).vm.$emit('duplicate', {
+      id: 42, platform: 'xiaoapi', type: 'apikey', credentials: { video_protocol: protocol }
+    })
+    await flushPromises()
+    expect(duplicateAccount).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it('AccountActionMenu 的 duplicate 事件一键复制账号并刷新列表', async () => {
@@ -213,6 +224,7 @@ const mountViewWithRow = () =>
   mount(AccountsView, {
     global: {
       stubs: {
+        RouterLink: { props: ['to'], template: '<a :data-account="to.query.account" :data-view="to.name"><slot /></a>' },
         AppLayout: { template: '<div><slot /></div>' },
         TablePageLayout: {
           template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
@@ -224,6 +236,7 @@ const mountViewWithRow = () =>
             <div v-for="(row, idx) in (data || [])" :key="idx">
               <slot name="cell-name" :row="row" :value="row.name" />
               <slot name="cell-platform_type" :row="row" />
+              <slot v-if="row.platform === 'xiaoapi'" name="cell-actions" :row="row" />
             </div>
           </div>`
         },
@@ -237,7 +250,6 @@ const mountViewWithRow = () =>
         ReAuthAccountModal: true,
         AccountTestModal: true,
         AccountStatsModal: true,
-        ScheduledTestsPanel: true,
         SyncFromCrsModal: true,
         TempUnschedStatusModal: true,
         ErrorPassthroughRulesModal: true,
@@ -273,6 +285,17 @@ describe('admin AccountsView — 账号行展示', () => {
     vi.useRealTimers()
     vi.restoreAllMocks()
     vi.unstubAllGlobals()
+  })
+
+  it('视频账号从列表直接进入对应配置，无需列表返回凭据', async () => {
+    listAccounts.mockResolvedValue({
+      items: [{ id: 92, name: 'Video', platform: 'xiaoapi', type: 'apikey' }],
+      total: 1, page: 1, page_size: 20, pages: 1
+    })
+    const wrapper = mountViewWithRow()
+    await flushPromises()
+    expect(wrapper.get('[data-account="92"]').attributes('data-view')).toBe('AdminXiaoVideo')
+    wrapper.unmount()
   })
 
   it('影子行 email 单元格显示 parent_email，PlatformTypeBadge 接收 parent_plan_type/parent_privacy_mode', async () => {

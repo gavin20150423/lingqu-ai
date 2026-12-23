@@ -20,6 +20,7 @@ import (
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/timezone"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/google/uuid"
 )
 
@@ -1045,6 +1046,10 @@ func (s *AccountShareModeService) runSeatWaiverCompensationWorker() {
 }
 
 func (s *AccountShareModeService) processSeatBillingOnce() {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	if s == nil || s.repo == nil {
 		return
 	}
@@ -1068,6 +1073,10 @@ func (s *AccountShareModeService) processSeatBillingOnce() {
 }
 
 func (s *AccountShareModeService) processSeatWaiverCompensationsOnce() {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	if s == nil || s.repo == nil {
 		return
 	}

@@ -48,8 +48,8 @@ export default {
 
     // Channel Management
     channels: {
-      title: '渠道管理',
-      description: '管理渠道和自定义模型定价',
+      title: '渠道配置',
+      description: '管理渠道、分组关联、模型映射和协议选项',
       searchChannels: '搜索渠道...',
       createChannel: '创建渠道',
       editChannel: '编辑渠道',
@@ -60,7 +60,7 @@ export default {
       groupsUnit: '个分组',
       pricingUnit: '条定价',
       noChannelsYet: '暂无渠道',
-      createFirstChannel: '创建第一个渠道来管理模型定价',
+      createFirstChannel: '创建渠道并关联分组，保存后可前往价格中心定价',
       loadError: '加载渠道列表失败',
       createSuccess: '渠道创建成功',
       updateSuccess: '渠道更新成功',
@@ -166,6 +166,8 @@ export default {
         cacheReadMultiplier: '缓存读倍率',
         intervals: '上下文区间定价（可选）',
         timePricing: '时间段定价（可选）',
+        timeSlotsCount: '分时 · {count} 段',
+        deepSeekHours: '套用 DeepSeek 时段 · 北京时间周一至五 09:00–12:00、14:00–18:00 按当前单价 ×2，未排除节假日',
         timezone: '时区',
         timePricingDayScope: '生效日',
         timePricingEveryDay: '每日生效（周一至周日，含周末）',
@@ -231,11 +233,11 @@ export default {
         unloadablePricingMessage: '另有 {count} 条定价的平台不在平台清单内、无法在此展示，保存会将其一并删除。',
         clearRulesMessage: '本次保存会把该渠道已有的 {count} 条账号统计定价规则全部删除，且无法撤销。',
         clearPricingConfirm: '确认清空',
-        applyPricingToAccountStats: '应用模型定价到账号统计',
-        applyPricingToAccountStatsDesc: '启用后，未被自定义规则匹配的请求将使用模型定价文件中的标准价格计算账号统计费用',
-        accountStatsPricingRules: '自定义账号统计定价规则',
+        applyPricingToAccountStats: '未命中采购规则时，按用户倍率前的费用统计成本',
+        applyPricingToAccountStatsDesc: '此开关对整个渠道生效。独立采购规则始终优先。关闭后优先使用上游模型默认价，缺价时按原有成本公式计算。',
+        accountStatsPricingRules: '独立采购规则 · 按顺序匹配',
         addRule: '添加规则',
-        noRulesConfigured: '未配置自定义规则，将使用上方的模型定价。',
+        noRulesConfigured: '当前平台没有独立采购规则。可为指定账号或分组设置上游模型成本。',
         ruleName: '规则名称（可选）',
         ruleGroups: '分组',
         ruleAccounts: '账号',
@@ -553,6 +555,13 @@ export default {
         imageSafety: '生图安全拒绝',
         error: '异常',
       },
+    },
+
+    priceCenter: {
+      description: '管理模型售价、采购成本、分组倍率与视频定价，核对报价变动',
+      pending: '{count} 项价格变更待确认',
+      errors: '{count} 项报价检查失败',
+      review: '查看详情'
     },
 
     // Channel Monitor

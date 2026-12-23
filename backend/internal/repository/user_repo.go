@@ -568,6 +568,27 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 		))
 	}
 
+	if filters.MediaTier != "" {
+		q = q.Where(func(s *entsql.Selector) {
+			tiers := entsql.Table("media_user_tiers")
+			s.Where(entsql.In(s.C(dbuser.FieldID), entsql.Select(tiers.C("user_id")).
+				From(tiers).Where(entsql.EQ(tiers.C("tier"), filters.MediaTier))))
+		})
+	}
+	if filters.ExclusiveGroupID > 0 || filters.HasExclusiveGroup != nil {
+		// Membership is an explicit grant. Keep disabled groups, exclude public
+		// grants and deleted groups, and avoid multiplying users before paging.
+		groups := []predicate.Group{dbgroup.IsExclusive(true), dbgroup.DeletedAtIsNil()}
+		if filters.ExclusiveGroupID > 0 {
+			groups = append(groups, dbgroup.IDEQ(filters.ExclusiveGroupID))
+		}
+		match := dbuser.HasAllowedGroupsWith(groups...)
+		if filters.HasExclusiveGroup != nil && !*filters.HasExclusiveGroup {
+			match = dbuser.Not(match)
+		}
+		q = q.Where(match)
+	}
+
 	if filters.APIKeyGroupID > 0 {
 		// 按"API Key 实际绑定的分组"过滤：用户只要有任意一个未软删除的 API Key
 		// 绑定到该分组即命中（EXISTS 语义）。
@@ -646,6 +667,12 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 		}
 	}
 
+	if filters.IncludeAdminDetails {
+		if err := r.loadAdminDirectory(ctx, userIDs, userMap); err != nil {
+			return nil, nil, err
+		}
+		return outUsers, paginationResultFromTotal(int64(total), params), nil
+	}
 	allowedGroupsByUser, err := r.loadAllowedGroups(ctx, userIDs)
 	if err != nil {
 		return nil, nil, err
@@ -657,6 +684,44 @@ func (r *userRepository) ListWithFilters(ctx context.Context, params pagination.
 	}
 
 	return outUsers, paginationResultFromTotal(int64(total), params), nil
+}
+
+// loadAdminDirectory replaces the ordinary allowed-group batch read on the
+// admin list. Preserve all granted IDs for editing, but project only existing
+// exclusive groups for display. The tier view is shared with media accounting.
+func (r *userRepository) loadAdminDirectory(ctx context.Context, ids []int64, users map[int64]*service.User) error {
+	const query = `
+		SELECT page.id, t.tier, t.lifetime_spend, a.group_id, g.name
+		FROM unnest($1::bigint[]) AS page(id)
+		JOIN media_user_tiers t ON t.user_id = page.id
+		LEFT JOIN user_allowed_groups a ON a.user_id = page.id
+		LEFT JOIN groups g ON g.id = a.group_id AND g.is_exclusive AND g.deleted_at IS NULL
+		ORDER BY page.id, a.group_id`
+	rows, err := clientFromContext(ctx, r.client).QueryContext(ctx, query, pq.Array(ids))
+	if err != nil {
+		return err
+	}
+	defer func() { _ = rows.Close() }()
+	for rows.Next() {
+		var id int64
+		var tier string
+		var spend float64
+		var groupID sql.NullInt64
+		var name sql.NullString
+		if err := rows.Scan(&id, &tier, &spend, &groupID, &name); err != nil {
+			return err
+		}
+		u := users[id]
+		u.MediaTier = tier
+		u.LifetimeSpend = spend
+		if groupID.Valid {
+			u.AllowedGroups = append(u.AllowedGroups, groupID.Int64)
+			if name.Valid {
+				u.ExclusiveGroups = append(u.ExclusiveGroups, service.UserExclusiveGroup{ID: groupID.Int64, Name: name.String})
+			}
+		}
+	}
+	return rows.Err()
 }
 
 func userListOrder(params pagination.PaginationParams) []func(*entsql.Selector) {

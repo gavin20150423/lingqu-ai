@@ -1,0 +1,302 @@
+{
+  "templates_product_scene_transformation": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/templates_product_scene_transformation_output.mp4",
+    "hover": "templates_product_scene_transformation-hover-97eed824.mp4",
+    "play": "templates_product_scene_transformation-1aa1a89c.mp4"
+  },
+  "video_ltx2_5_flf2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_5_flf2v.mp4",
+    "hover": "video_ltx2_5_flf2v-hover-2aaa17d7.mp4",
+    "play": "video_ltx2_5_flf2v-e3af3832.mp4"
+  },
+  "video_ltx2_3_flf2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_3_flf2v.mp4",
+    "hover": "video_ltx2_3_flf2v-hover-baeb7790.mp4",
+    "play": "video_ltx2_3_flf2v-8ab215a7.mp4"
+  },
+  "thinni_minimax_h3_cherry": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/cherry_mute.mp4",
+    "hover": "thinni_minimax_h3_cherry-hover-cdd9f254.mp4",
+    "play": "thinni_minimax_h3_cherry-9abc4feb.mp4"
+  },
+  "example_wan22_text_to_video_wan22_14B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan22/text_to_video_wan22_14B.webp",
+    "hover": "example_wan22_text_to_video_wan22_14B-hover-acffa1a1.mp4",
+    "play": "example_wan22_text_to_video_wan22_14B-d3747de9.mp4"
+  },
+  "template_sirolim_image_script_video": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/output_image_script_video.mp4",
+    "hover": "template_sirolim_image_script_video-hover-5d96fbeb.mp4",
+    "play": "template_sirolim_image_script_video-a6b7fddd.mp4"
+  },
+  "template_product_placement": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/template_product_placement.mp4",
+    "hover": "template_product_placement-hover-dc36b156.mp4",
+    "play": "template_product_placement-4b034b34.mp4"
+  },
+  "templates_mjm_looped_restyler": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/templates_mjm_looped_restyler.mp4",
+    "hover": "templates_mjm_looped_restyler-hover-4cd6f5a3.mp4",
+    "play": "templates_mjm_looped_restyler-ae42fb5c.mp4"
+  },
+  "template_purz_wan22_animate_auto_character_replace": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/wan22-animate-auto-character_replace-output.mp4",
+    "hover": "template_purz_wan22_animate_auto_character_replace-hover-d0b59405.mp4",
+    "play": "template_purz_wan22_animate_auto_character_replace-df423423.mp4"
+  },
+  "template_sirolim_seamless_loop": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/template_sirolim_seamless_loop.mp4",
+    "hover": "template_sirolim_seamless_loop-hover-4ca2fd44.mp4",
+    "play": "template_sirolim_seamless_loop-ffcc24f1.mp4"
+  },
+  "templates-wan2_1_infinitetalk_music": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/templates-wan2_1_infinitetalk_music.mp4",
+    "hover": "templates-wan2_1_infinitetalk_music-hover-3c8c2f7a.mp4",
+    "play": "templates-wan2_1_infinitetalk_music-5ee17f25.mp4"
+  },
+  "video_ltx2_3_ia2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_3_ia2v.mp4",
+    "hover": "video_ltx2_3_ia2v-hover-2709d436.mp4",
+    "play": "video_ltx2_3_ia2v-e81ee540.mp4"
+  },
+  "video_ltx2_5_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_5_t2v.mp4",
+    "hover": "video_ltx2_5_t2v-hover-a7e83289.mp4",
+    "play": "video_ltx2_5_t2v-54270804.mp4"
+  },
+  "video_wan2_2_14B_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_wan2_2_14B_i2v.mp4",
+    "hover": "video_wan2_2_14B_i2v-hover-912a57a8.mp4",
+    "play": "video_wan2_2_14B_i2v-fce6b864.mp4"
+  },
+  "video_wan_vace_14B_v2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_wan_vace_14B_v2v.mp4",
+    "hover": "video_wan_vace_14B_v2v-hover-8e8bef62.mp4",
+    "play": "video_wan_vace_14B_v2v-38dd0411.mp4"
+  },
+  "video_minimax_h3_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_minimax_h3_i2v.mp4",
+    "hover": "video_minimax_h3_i2v-hover-45ccde19.mp4",
+    "play": "video_minimax_h3_i2v-1d1cf17b.mp4"
+  },
+  "video_minimax_h3_r2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_minimax_h3_r2v.mp4",
+    "hover": "video_minimax_h3_r2v-hover-2753f10c.mp4",
+    "play": "video_minimax_h3_r2v-6bcc0ba3.mp4"
+  },
+  "video_ltx2_5_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_5_i2v.mp4",
+    "hover": "video_ltx2_5_i2v-hover-9c98d0e0.mp4",
+    "play": "video_ltx2_5_i2v-5da7a2bd.mp4"
+  },
+  "api_grok_video": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_grok_video.mp4",
+    "hover": "api_grok_video-hover-b03d1bb7.mp4",
+    "play": "api_grok_video-45d04826.mp4"
+  },
+  "api_kling4_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_kling4_i2v.mp4",
+    "hover": "api_kling4_i2v-hover-453e34ce.mp4",
+    "play": "api_kling4_i2v-663d3009.mp4"
+  },
+  "api_minimax_h3_max_turbo_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_minimax_h3_max_turbo_i2v.mp4",
+    "hover": "api_minimax_h3_max_turbo_i2v-hover-0317334a.mp4",
+    "play": "api_minimax_h3_max_turbo_i2v-14ef3f0a.mp4"
+  },
+  "api_pixverse_v7_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_pixverse_v7_t2v.mp4",
+    "hover": "api_pixverse_v7_t2v-hover-86a55917.mp4",
+    "play": "api_pixverse_v7_t2v-710f945c.mp4"
+  },
+  "api_pixverse_v7_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_pixverse_v7_i2v.mp4",
+    "hover": "api_pixverse_v7_i2v-hover-568dce44.mp4",
+    "play": "api_pixverse_v7_i2v-53e36b37.mp4"
+  },
+  "api_bfl_flux3_1_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_bfl_flux3_1_i2v.mp4",
+    "hover": "api_bfl_flux3_1_i2v-hover-38adde4c.mp4",
+    "play": "api_bfl_flux3_1_i2v-2491c019.mp4"
+  },
+  "video_minimax_h3_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_minimax_h3_t2v.mp4",
+    "hover": "video_minimax_h3_t2v-hover-053486ec.mp4",
+    "play": "video_minimax_h3_t2v-148b7fb4.mp4"
+  },
+  "api_seedance2_5_i2v_1080p": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_seedance2_5_i2v_1080p.mp4",
+    "hover": "api_seedance2_5_i2v_1080p-hover-90f9ef0a.mp4",
+    "play": "api_seedance2_5_i2v_1080p-83a3973c.mp4"
+  },
+  "api_seedance2_0_r2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/Seedance2.0_r2v_00006_.mp4",
+    "hover": "api_seedance2_0_r2v-hover-1ca389b4.mp4",
+    "play": "api_seedance2_0_r2v-e004edb5.mp4"
+  },
+  "video_ltx2_3_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_3_t2v.mp4",
+    "hover": "video_ltx2_3_t2v-hover-3061fdc9.mp4",
+    "play": "video_ltx2_3_t2v-f1ebe99f.mp4"
+  },
+  "api_grok_reference_to_video": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_grok_reference_to_video.mp4",
+    "hover": "api_grok_reference_to_video-hover-a0ea9d1c.mp4",
+    "play": "api_grok_reference_to_video-52493637.mp4"
+  },
+  "api_kling_v3_video": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_kling_v3_video.mp4",
+    "hover": "api_kling_v3_video-hover-8e372cd1.mp4",
+    "play": "api_kling_v3_video-429c6891.mp4"
+  },
+  "api_seedance2_0_flf2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_seedance2_0_flf2v.mp4",
+    "hover": "api_seedance2_0_flf2v-hover-a02d9b30.mp4",
+    "play": "api_seedance2_0_flf2v-3b324a76.mp4"
+  },
+  "api_google_gemini_omni_flash_1_1_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_google_gemini_omni_flash_1_1_i2v.mp4",
+    "hover": "api_google_gemini_omni_flash_1_1_i2v-hover-a7475c33.mp4",
+    "play": "api_google_gemini_omni_flash_1_1_i2v-40be9039.mp4"
+  },
+  "video_ltx2_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_ltx2_i2v.mp4",
+    "hover": "video_ltx2_i2v-hover-3c88fc7f.mp4",
+    "play": "video_ltx2_i2v-7d9207b6.mp4"
+  },
+  "api_happyhorse1_0_i2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_happyhorse1_0_i2v.mp4",
+    "hover": "api_happyhorse1_0_i2v-hover-d4c92372.mp4",
+    "play": "api_happyhorse1_0_i2v-3f86284d.mp4"
+  },
+  "api_seedance2_0_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/api_seedance2_0_t2v.mp4",
+    "hover": "api_seedance2_0_t2v-hover-3050ad16.mp4",
+    "play": "api_seedance2_0_t2v-3019be40.mp4"
+  },
+  "template_ltx2_3_style_transition": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/template_ltx2_3_style_transition.mp4",
+    "hover": "template_ltx2_3_style_transition-hover-7eadfa6f.mp4",
+    "play": "template_ltx2_3_style_transition-2846476b.mp4"
+  },
+  "video_hunyuan_video_1.5_720p_t2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_hunyuan_video_1.5_720p_t2v.mp4",
+    "hover": "video_hunyuan_video_1.5_720p_t2v-hover-c414a835.mp4",
+    "play": "video_hunyuan_video_1.5_720p_t2v-c0fbf708.mp4"
+  },
+  "video_wan_vace_flf2v": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/video_wan_vace_flf2v.mp4",
+    "hover": "video_wan_vace_flf2v-hover-2fcb0e74.mp4",
+    "play": "video_wan_vace_flf2v-374c7637.mp4"
+  },
+  "template_eric_exploded_view": {
+    "source": "https://raw.githubusercontent.com/Comfy-Org/workflow_templates/95f12929acee07b33f5a2fe67c2d1b810a836e2e/output/template_eric_exploded_view.mp4",
+    "hover": "template_eric_exploded_view-hover-449ff9d5.mp4",
+    "play": "template_eric_exploded_view-44d60691.mp4"
+  },
+  "thinni_minimax_h3_desert": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/desert_mute.mp4",
+    "hover": "thinni_minimax_h3_desert-hover-cc089e6c.mp4",
+    "play": "thinni_minimax_h3_desert-64ecb9fb.mp4"
+  },
+  "thinni_minimax_h3_firefly": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/firefly_mute.mp4",
+    "hover": "thinni_minimax_h3_firefly-hover-dec6217d.mp4",
+    "play": "thinni_minimax_h3_firefly-ac5c36d6.mp4"
+  },
+  "thinni_minimax_h3_lake": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/lake_mute.mp4",
+    "hover": "thinni_minimax_h3_lake-hover-c18a1c1d.mp4",
+    "play": "thinni_minimax_h3_lake-35dcb478.mp4"
+  },
+  "thinni_minimax_h3_snow": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/snow_mute.mp4",
+    "hover": "thinni_minimax_h3_snow-hover-ddc03812.mp4",
+    "play": "thinni_minimax_h3_snow-b2f4ed96.mp4"
+  },
+  "thinni_minimax_h3_lighthouse": {
+    "source": "https://raw.githubusercontent.com/Thinni63/comfyui-workflows/909e250f110cfc4098edc9038da86cb2ba85ee61/minimax-h3-i2v-auto/examples/lighthouse_mute.mp4",
+    "hover": "thinni_minimax_h3_lighthouse-hover-24b1dac9.mp4",
+    "play": "thinni_minimax_h3_lighthouse-2d67c4ae.mp4"
+  },
+  "example_wan22_text_to_video_wan22_5B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan22/text_to_video_wan22_5B.webp",
+    "hover": "example_wan22_text_to_video_wan22_5B-hover-05490834.mp4",
+    "play": "example_wan22_text_to_video_wan22_5B-cf5e9eed.mp4"
+  },
+  "example_wan22_image_to_video_wan22_14B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan22/image_to_video_wan22_14B.webp",
+    "hover": "example_wan22_image_to_video_wan22_14B-hover-9e54fe52.mp4",
+    "play": "example_wan22_image_to_video_wan22_14B-0605b609.mp4"
+  },
+  "example_wan22_image_to_video_wan22_5B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan22/image_to_video_wan22_5B.webp",
+    "hover": "example_wan22_image_to_video_wan22_5B-hover-c010b1c1.mp4",
+    "play": "example_wan22_image_to_video_wan22_5B-afe61845.mp4"
+  },
+  "example_wan_text_to_video_wan": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan/text_to_video_wan.webp",
+    "hover": "example_wan_text_to_video_wan-hover-a126ce5c.mp4",
+    "play": "example_wan_text_to_video_wan-0a10772f.mp4"
+  },
+  "example_wan_image_to_video_wan_example": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan/image_to_video_wan_example.webp",
+    "hover": "example_wan_image_to_video_wan_example-hover-f1aed281.mp4",
+    "play": "example_wan_image_to_video_wan_example-ee4bb034.mp4"
+  },
+  "example_wan_camera_image_to_video_wan_example": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan/camera_image_to_video_wan_example.webp",
+    "hover": "example_wan_camera_image_to_video_wan_example-hover-dabc429a.mp4",
+    "play": "example_wan_camera_image_to_video_wan_example-fbc0ecc6.mp4"
+  },
+  "example_wan_vace_reference_to_video": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/wan/vace_reference_to_video.webp",
+    "hover": "example_wan_vace_reference_to_video-hover-19a3b8c6.mp4",
+    "play": "example_wan_vace_reference_to_video-567efd8d.mp4"
+  },
+  "example_ltxv_ltxv_image_to_video.0.9.5": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/ltxv/ltxv_image_to_video.0.9.5.webp",
+    "hover": "example_ltxv_ltxv_image_to_video.0.9.5-hover-a979d8df.mp4",
+    "play": "example_ltxv_ltxv_image_to_video.0.9.5-ce0a730c.mp4"
+  },
+  "example_ltxv_ltxv_image_to_video_simple.0.9.5": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/ltxv/ltxv_image_to_video_simple.0.9.5.webp",
+    "hover": "example_ltxv_ltxv_image_to_video_simple.0.9.5-hover-713055bd.mp4",
+    "play": "example_ltxv_ltxv_image_to_video_simple.0.9.5-8991802f.mp4"
+  },
+  "example_ltxv_ltxv_text_to_video_0.9.5": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/ltxv/ltxv_text_to_video_0.9.5.webp",
+    "hover": "example_ltxv_ltxv_text_to_video_0.9.5-hover-02d16cf6.mp4",
+    "play": "example_ltxv_ltxv_text_to_video_0.9.5-d9bd7a38.mp4"
+  },
+  "example_cosmos_text_to_video_cosmos_7B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/cosmos/text_to_video_cosmos_7B.webp",
+    "hover": "example_cosmos_text_to_video_cosmos_7B-hover-a9b4e86d.mp4",
+    "play": "example_cosmos_text_to_video_cosmos_7B-ecf78316.mp4"
+  },
+  "example_cosmos_image_to_video_cosmos_7B": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/cosmos/image_to_video_cosmos_7B.webp",
+    "hover": "example_cosmos_image_to_video_cosmos_7B-hover-111ee374.mp4",
+    "play": "example_cosmos_image_to_video_cosmos_7B-2058901b.mp4"
+  },
+  "example_cosmos_predict2_cosmos_predict2_2b_i2v_example": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/cosmos_predict2/cosmos_predict2_2b_i2v_example.webp",
+    "hover": "example_cosmos_predict2_cosmos_predict2_2b_i2v_example-hover-fe022f6a.mp4",
+    "play": "example_cosmos_predict2_cosmos_predict2_2b_i2v_example-5cd7a0a4.mp4"
+  },
+  "example_hunyuan_video_hunyuan_video_text_to_video": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/hunyuan_video/hunyuan_video_text_to_video.webp",
+    "hover": "example_hunyuan_video_hunyuan_video_text_to_video-hover-4e75406f.mp4",
+    "play": "example_hunyuan_video_hunyuan_video_text_to_video-205abfda.mp4"
+  },
+  "example_hunyuan_video_hunyuan_video_image_to_video": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/hunyuan_video/hunyuan_video_image_to_video.webp",
+    "hover": "example_hunyuan_video_hunyuan_video_image_to_video-hover-76e59054.mp4",
+    "play": "example_hunyuan_video_hunyuan_video_image_to_video-3bce58e3.mp4"
+  },
+  "example_hunyuan_video_hunyuan_video_image_to_video_v2": {
+    "source": "https://raw.githubusercontent.com/comfyanonymous/ComfyUI_examples/f9431bb000ce792094ff345446e22cac1ea6cef3/hunyuan_video/hunyuan_video_image_to_video_v2.webp",
+    "hover": "example_hunyuan_video_hunyuan_video_image_to_video_v2-hover-83c379ce.mp4",
+    "play": "example_hunyuan_video_hunyuan_video_image_to_video_v2-d158180d.mp4"
+  }
+}

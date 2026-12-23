@@ -186,6 +186,52 @@
 .signin-enter-from, .signin-leave-to { opacity: 0; }
 .signin-enter-from .signin-panel { transform: translateY(18px) scale(.95); }
 .signin-leave-to .signin-panel { transform: translateY(8px) scale(.98); }
+/* Login and registration are teleported outside the home page. */
+html:not(.dark) .signin-overlay {
+  --ice: #2c5cc6;
+  --muted: #50627a;
+  --line: #cad7e9;
+  color-scheme: light;
+  color: #182438;
+  background: radial-gradient(ellipse at center, #233f6345, #11294970 86%);
+}
+html:not(.dark) .signin-panel {
+  background:
+    radial-gradient(ellipse 78% 210px at 50% 0%, #d5eaffb8, transparent),
+    linear-gradient(155deg, #fff, #f8fbff);
+  border-color: #ffffffd6;
+  box-shadow: 0 24px 88px #0c274345, inset 0 1px white;
+}
+html:not(.dark) .signin-panel::before { background: linear-gradient(90deg, transparent, white, transparent); box-shadow: none; }
+html:not(.dark) .signin-close:enabled:hover { color: #182438; background: #dfeafa; }
+html:not(.dark) .signin-mark::before { border-color: #7bafe5a1; }
+html:not(.dark) .signin-mark::after { border-color: #4389ce; }
+html:not(.dark) .settings-error,
+html:not(.dark) .auth-form__title,
+html:not(.dark) .signin-panel :deep(.auth-field .input-label) { color: #182438; }
+html:not(.dark) .signin-panel :deep(.input) {
+  color: #182438;
+  background: #fff;
+  box-shadow: 0 1px 3px #2345720d;
+}
+html:not(.dark) .signin-panel :deep(.input::placeholder) { color: #697b92; }
+html:not(.dark) .signin-panel :deep(.input:focus) { border-color: #5481d8; box-shadow: 0 0 0 3px #376dd21a; }
+html:not(.dark) .signin-panel :deep(.input.input-error) { border-color: #cd4655; }
+html:not(.dark) .signin-panel :deep(.signin-error) { color: #ae2638; }
+html:not(.dark) .signin-panel :deep(.input:-webkit-autofill) { -webkit-text-fill-color: #182438; box-shadow: inset 0 0 0 50px #eef5ff; }
+html:not(.dark) .signin-panel :deep(:is(.auth-field__icon,.auth-field__action)) { color: #61748d; }
+html:not(.dark) .signin-panel :deep(.auth-field:focus-within .auth-field__icon),
+html:not(.dark) .signin-panel :deep(.auth-field__action:hover) { color: var(--ice); }
+html:not(.dark) .signin-panel :deep(.btn-primary) {
+  background: linear-gradient(115deg, #2658bd, #3c66d6);
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 6px 20px #2147a92b;
+}
+html:not(.dark) .signin-panel :deep(.btn-primary:enabled:hover) { background: #234eac; box-shadow: 0 8px 22px #2147a93b; }
+html:not(.dark) .signin-panel :deep(.auth-link:hover) { color: #173e8c; }
+html:not(.dark) .signin-panel :deep(.auth-form__alternatives .btn-secondary) { color: #253858; background: white; }
+html:not(.dark) .signin-panel :deep(.auth-form__alternatives .btn-secondary:enabled:hover) { background: #e9f1ff; }
 @media (max-width: 510px), (max-height: 615px) {
   .signin-panel { padding: 24px clamp(18px, 6vw, 29px); border-radius: 21px; }
   .signin-mark { margin-bottom: 8px; }

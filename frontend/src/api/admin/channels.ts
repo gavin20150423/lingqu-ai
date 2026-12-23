@@ -84,6 +84,8 @@ export interface Channel {
   account_stats_pricing_rules: AccountStatsPricingRule[]
   created_at: string
   updated_at: string
+  /** 编辑版本保留服务器原始时间精度，不能由 updated_at 或 Date 转换生成。 */
+  version?: string
 }
 
 export interface CreateChannelRequest {
@@ -100,6 +102,7 @@ export interface CreateChannelRequest {
 }
 
 export interface UpdateChannelRequest {
+  version?: string
   name?: string
   description?: string
   status?: string

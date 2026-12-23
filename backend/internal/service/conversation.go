@@ -152,6 +152,14 @@ type ConversationMessageListFilters struct {
 	Latest   bool
 }
 
+// AdminConversationUnread keeps the existing unread thread count and also
+// identifies new user messages within a thread that was already unread.
+type AdminConversationUnread struct {
+	Count           int64 `json:"count"`
+	MessageCount    int64 `json:"message_count"`
+	LatestMessageID int64 `json:"latest_message_id"`
+}
+
 type ConversationRepository interface {
 	CreateWithMessage(ctx context.Context, conv *Conversation, msg *ConversationMessage) error
 	AddMessage(ctx context.Context, conversationID int64, msg *ConversationMessage, nextStatus string) (*Conversation, error)
@@ -165,7 +173,7 @@ type ConversationRepository interface {
 	UpdateStatus(ctx context.Context, conversationID int64, status string) (*Conversation, error)
 	UpdateAssignee(ctx context.Context, conversationID int64, adminID *int64) (*Conversation, error)
 	CountUnreadForUser(ctx context.Context, userID int64) (int64, error)
-	CountUnreadForAdmin(ctx context.Context) (int64, error)
+	AdminUnreadSummary(ctx context.Context) (AdminConversationUnread, error)
 }
 
 type ConversationService struct {
@@ -537,8 +545,8 @@ func (s *ConversationService) CountUnreadForUser(ctx context.Context, userID int
 	return s.repo.CountUnreadForUser(ctx, userID)
 }
 
-func (s *ConversationService) CountUnreadForAdmin(ctx context.Context) (int64, error) {
-	return s.repo.CountUnreadForAdmin(ctx)
+func (s *ConversationService) AdminUnreadSummary(ctx context.Context) (AdminConversationUnread, error) {
+	return s.repo.AdminUnreadSummary(ctx)
 }
 
 func (s *ConversationService) ensureActorAdmin(ctx context.Context, actorID int64) error {

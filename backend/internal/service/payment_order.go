@@ -757,12 +757,6 @@ func subscriptionPlanCurrency(raw string) string {
 	return currency
 }
 
-// calculateSubscriptionGatewayBaseAmount is retained for legacy tests and
-// callers that explicitly pass a USD-denominated plan price.
-func calculateSubscriptionGatewayBaseAmount(amount, usdToCnyRate float64, currency string) float64 {
-	return calculateSubscriptionGatewayBaseAmountForCurrencies(amount, "USD", currency, usdToCnyRate)
-}
-
 // calculateSubscriptionGatewayBaseAmountForCurrencies converts a plan price
 // into the selected gateway currency. Conversion is limited to USD↔CNY and is
 // opt-in via the configured rate; equal currencies are always passed through.

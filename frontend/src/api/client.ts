@@ -51,8 +51,9 @@ apiClient.interceptors.request.use(
       config.headers['Accept-Language'] = getLocale()
     }
 
-    // Attach timezone for all GET requests (backend may use it for default date ranges)
-    if (config.method === 'get') {
+    // Video content query parameters pass through to the media provider.
+    const videoContent = /^\/video\/(jobs|uploads)\/[^/]+\/content$/.test(config.url || '')
+    if (config.method === 'get' && !videoContent) {
       if (!config.params) {
         config.params = {}
       }

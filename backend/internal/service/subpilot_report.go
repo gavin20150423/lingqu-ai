@@ -44,7 +44,7 @@ func (s *GatewayService) reportSubPilotSuccess(ctx context.Context, usageLog *Us
 		totalCost = cost.TotalCost
 	}
 	client.reportSuccess(ctx, subPilotReportSuccessRequest{
-		RequestID:       subPilotReportRequestID(ctx, usageLog.RequestID),
+		RequestID:       subPilotSuccessRequestID(ctx, input.SubPilotRequestID, usageLog.RequestID),
 		LeaseID:         input.SubPilotLeaseID,
 		APIKeyID:        strconv.FormatInt(usageLog.APIKeyID, 10),
 		AccountID:       strconv.FormatInt(usageLog.AccountID, 10),
@@ -80,7 +80,7 @@ func (s *OpenAIGatewayService) reportSubPilotSuccess(ctx context.Context, usageL
 		totalCost = cost.TotalCost
 	}
 	client.reportSuccess(ctx, subPilotReportSuccessRequest{
-		RequestID:       subPilotReportRequestID(ctx, usageLog.RequestID),
+		RequestID:       subPilotSuccessRequestID(ctx, input.SubPilotRequestID, usageLog.RequestID),
 		LeaseID:         input.SubPilotLeaseID,
 		APIKeyID:        strconv.FormatInt(usageLog.APIKeyID, 10),
 		AccountID:       strconv.FormatInt(usageLog.AccountID, 10),
@@ -95,6 +95,22 @@ func (s *OpenAIGatewayService) reportSubPilotSuccess(ctx context.Context, usageL
 		SessionKey:      input.SubPilotSessionKey,
 		StickyTTLMS:     openaiStickySessionTTL.Milliseconds(),
 	})
+}
+
+// For old callers lacking an explicit dispatch ID, recover it from request
+// context before falling back to their legacy usage ID. Never rewrite billing.
+func subPilotSuccessRequestID(ctx context.Context, dispatchID, usageID string) string {
+	if dispatchID != "" {
+		return dispatchID
+	}
+	if id := subPilotContextRequestID(ctx); id != "" {
+		return id
+	}
+	return subPilotReportRequestID(ctx, usageID)
+}
+
+func (s *GatewayService) ReleaseSubPilotLease(ctx context.Context, input SubPilotFailureInput) {
+	releaseSubPilotLeaseForFailure(s.subPilotClient(), ctx, input)
 }
 
 func (s *GatewayService) ReportSubPilotFailure(ctx context.Context, input SubPilotFailureInput) SubPilotRetryDirective {
@@ -125,6 +141,12 @@ func (s *GatewayService) ReportSubPilotFailure(ctx context.Context, input SubPil
 		RequestType:  input.normalizedRequestType(),
 		Stream:       &stream,
 	})
+}
+
+// ReleaseSubPilotLease settles a selection that did not reach inference, without
+// changing the account's health or creating a billed usage record.
+func (s *OpenAIGatewayService) ReleaseSubPilotLease(ctx context.Context, input SubPilotFailureInput) {
+	releaseSubPilotLeaseForFailure(s.subPilotClient(), ctx, input)
 }
 
 func (s *OpenAIGatewayService) ReportSubPilotFailure(ctx context.Context, input SubPilotFailureInput) SubPilotRetryDirective {

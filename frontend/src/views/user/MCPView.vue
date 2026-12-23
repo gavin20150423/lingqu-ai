@@ -1,6 +1,6 @@
 <template>
-  <AppLayout>
-    <div class="mx-auto max-w-5xl space-y-6">
+  <UserWorkspaceLayout>
+    <div class="w-full min-w-0 space-y-6">
       <section class="card p-5 sm:p-6" aria-labelledby="mcp-connection-title" :aria-busy="connectionLoading">
         <div class="flex items-start gap-3">
           <div class="rounded-xl bg-primary-50 p-3 text-primary-600 dark:bg-primary-900/20 dark:text-primary-400">
@@ -75,7 +75,7 @@
         </div>
       </template>
     </BaseDialog>
-  </AppLayout>
+  </UserWorkspaceLayout>
 </template>
 
 <script setup lang="ts">
@@ -84,7 +84,7 @@ import { useI18n } from 'vue-i18n'
 import { mcpAPI, type MCPGrant } from '@/api/mcp'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { Icon } from '@/components/icons'
-import AppLayout from '@/components/layout/AppLayout.vue'
+import UserWorkspaceLayout from '@/components/layout/UserWorkspaceLayout.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { useAppStore } from '@/stores/app'
 import { formatDate } from '@/utils/format'
@@ -117,7 +117,10 @@ async function loadConnection(): Promise<void> {
     const result = await mcpAPI.getConnectionConfig()
     if (!unmounted) endpoint.value = result.resource
   } catch (error) {
-    if (!unmounted) connectionError.value = errorMessage(error, t('mcp.connectionLoadFailed'))
+    if (!unmounted) {
+      const message = errorMessage(error, t('mcp.connectionLoadFailed'))
+      connectionError.value = /MCP is disabled|MCP_PUBLIC_URL/i.test(message) ? t('mcp.disabled') : message
+    }
   } finally {
     connectionLoading.value = false
   }

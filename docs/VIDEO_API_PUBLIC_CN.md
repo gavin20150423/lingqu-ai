@@ -1,6 +1,6 @@
 # Gavin2API 统一视频 API 对接文档
 
-本文档面向需要接入 Gavin2API 视频能力的客户。平台会根据 API Key 所属分组和后台配置，自动选择 Seedance、MiniMax H3、Stable Video Diffusion 或其他已配置的上游；客户不需要感知上游的 URL、协议和字段差异。
+使用视频分组的 API Key 查询可用模型和规格，再通过统一视频接口提交任务、查询进度和下载成片。同一公开模型和分辨率在所有分组使用统一售价。
 
 ## 1. 地址与认证
 
@@ -19,6 +19,10 @@ Idempotency-Key: your-stable-request-id
 API Key 只放在服务端，不要写入浏览器源码、URL、日志或错误截图。
 
 ## 2. 模型发现与能力
+
+可下载 [OpenAPI 3.1 定义](../frontend/public/video-api.openapi.json)，部署后路径为 `/video-api.openapi.json`。站内「做同款」使用同一份接口。案例 ID 只用于本机选片，调用 API 时只发送公开模型 ID、已确认的文本、参数与自己的素材。
+
+`supports_uploads` 为 `false` 时，请将可公开访问的 HTTPS 链接直接填入首尾帧或参考素材字段。使用视频或音频参考需同时提供至少一张图片。指定尾帧时请提供首帧，且图片总数必须为两张。
 
 先调用模型列表，按照返回的能力字段构造表单或请求：
 
@@ -40,10 +44,23 @@ curl -sS "$BASE_URL/v1/models" \
 | `requires_start_frame` | 是否必须提供首帧 |
 | `max_references` | 图片、视频、音频参考数量上限 |
 | `generation_modes` | 支持的生成方式，如 `text_to_video`、`omni_reference` |
+| `price_offers` | 按分辨率、时长、画幅、首尾帧和素材要求筛选的可用组合及价格 |
+| `pricing_variants` | 按分辨率汇总的美元单价、计费方式和参考视频倍率 |
 
 客户端应以这些字段动态显示选项。某个模型不支持全能参考时，不要发送 `guidances`，并将“全能参考”按钮置灰或隐藏。
 
-能力字段以当前 Key 调用 `GET /v1/models` 的实时返回为准，不要用模型名称推断统一限制。例如当前 CTMOAI 返回的 `minimax-h3-quantized-768p` 只支持 4–10 秒，最多 4 张参考图片，参考视频和参考音频上限均为 0；普通 H3 模型可能返回 4–15 秒并支持三类参考素材。工作台会按这些字段动态隐藏或限制选项。
+模型能力以当前 Key 调用 `GET /v1/models` 的返回为准。不同模型可用的时长和参考素材类型可能不同。某一类素材的上限为 0 时，请省略该类素材。
+
+### 2.1 订单总价
+
+每个公开模型与分辨率只有一套售价。多条 `price_offers` 同时匹配时只计费一次。未定价的规格无法生成视频，显式单价为 0 的规格可以免费生成。
+
+| `billing_unit` | 无参考视频 | 使用参考视频 |
+| --- | --- | --- |
+| `per_second` | `unit_price × duration` | `unit_price × duration × reference_video_multiplier` |
+| `per_request` | `unit_price` | `unit_price × reference_video_multiplier` |
+
+按十进制处理 `unit_price` 字符串。倍率取自所选分辨率，只乘一次。所有乘法完成后，将总价四舍五入到小数点后 8 位。例如单价为每秒 0.15 美元，5 秒视频的总价为 0.75 美元。使用参考视频且倍率为 1.5 时，总价为 1.125 美元。
 
 ## 3. 创建视频任务
 
@@ -59,25 +76,28 @@ POST /v1/videos
 POST /v1/videos/generations
 ```
 
-两条入口创建的是同一种异步任务。请求示例：
+两条入口创建的是同一种异步任务。请将示例中的 `your-video-model`、分辨率、时长和画幅替换成当前 Key 可以使用的值。
 
 ```json
 {
-  "model": "minimax-h3-original-768p",
+  "model": "your-video-model",
   "prompt": "A slow cinematic shot of waves at sunset",
-  "resolution": "768p",
-  "duration": 6,
+  "resolution": "720p",
+  "duration": 5,
+  "max_amount": 0.75,
   "aspect_ratio": "16:9"
 }
 ```
 
-`duration` 是统一字段。为兼容 CTMOAI 等上游文档，`seconds` 也可以使用；如果同时提供两个字段，数值必须一致。
+`duration` 表示视频时长，单位为秒。兼容字段 `seconds` 与它同时出现时，两者的数值必须一致。
+
+可选字段 `max_amount` 表示本次新任务已确认的美元总价上限，允许为 0。请按实际报价调整示例值。总价超出上限时返回 `409 VIDEO_PRICE_CHANGED`，不冻结资金。请重新查询报价并确认后再提交。仅调整上限不改变幂等请求的身份，已创建的任务沿用原预留金额。请通过任务的 `amount`、`currency` 和 `settlement_status` 核对结算结果。
 
 参考图任务可使用统一媒体字段：
 
 ```json
 {
-  "model": "minimax-h3-original-cf-2k",
+  "model": "your-video-model",
   "prompt": "Animate the subject naturally",
   "duration": 6,
   "aspect_ratio": "16:9",
@@ -85,7 +105,35 @@ POST /v1/videos/generations
 }
 ```
 
-也可以使用 `guidances.image_reference`、`guidances.video_reference_base` 和 `guidances.audio_reference`。CF（参考图）模型必须有图片参考；普通 H3 768p/1080p 模型可以纯文生。量化版 H3 的参考视频和音频不受支持，不能发送对应数组。
+全能参考模型可按其能力使用 `guidances.image_reference`、`guidances.video_reference_base` 和 `guidances.audio_reference`。要求首帧的模型还需提供 `start_frame_url`。
+
+### 在提示词中引用素材
+
+工作台把素材按类型分别编号。图片、视频和音频的第一项分别对应 `@图片1`、`@视频1`、`@音频1`。界面编号从 1 开始，图片数组中的 `order` 从 0 开始。使用首尾帧时，`@首帧` 和 `@尾帧` 分别对应 `start_frame_url` 和 `end_frame_url`，此时请省略图片参考数组。
+
+以下示例要求所选模型同时支持三类素材。请将示例地址替换为实际可用的素材地址。引用标签随 `prompt` 传递，调用方仍需提交对应的素材字段。不同模型对标签语义的支持程度可能不同。
+
+```json
+{
+  "model": "your-video-model",
+  "prompt": "保持 @图片1 中的主体外观，参考 @视频1 的运镜，按 @音频1 的节奏切换镜头。",
+  "duration": 6,
+  "aspect_ratio": "16:9",
+  "resolution": "720p",
+  "guidances": {
+    "image_reference": [
+      { "order": 0, "strength": "MID", "image": { "type": "UPLOADED", "url": "https://your-domain.example/subject.png" } }
+    ],
+    "video_reference_base": [
+      { "video": { "type": "UPLOADED", "url": "https://your-domain.example/camera.mp4" } }
+    ],
+    "audio_reference": [
+      { "audio": { "type": "UPLOADED", "url": "https://your-domain.example/rhythm.mp3" } }
+    ]
+  }
+}
+```
+
 
 成功返回 `202 Accepted`：
 
@@ -122,7 +170,7 @@ GET /v1/videos/{job_id}/content
 Range: bytes=0-
 ```
 
-也兼容 `/v1/videos/jobs/{job_id}/content`。接口返回 `video/mp4` 或上游实际媒体类型，并支持 Range 断点读取。
+也兼容 `/v1/videos/jobs/{job_id}/content`。接口返回 `video/mp4` 或成片实际媒体类型，并支持 Range 断点读取。
 
 ### 取消任务
 
@@ -130,7 +178,7 @@ Range: bytes=0-
 DELETE /v1/videos/jobs/{job_id}
 ```
 
-是否能取消取决于上游协议；不支持时返回 `VIDEO_JOB_NOT_CANCELABLE`。
+不支持主动取消时，接口会返回 `VIDEO_JOB_NOT_CANCELABLE`。请继续通过任务查询接口确认最终状态。
 
 ## 5. 错误处理
 
@@ -151,13 +199,13 @@ DELETE /v1/videos/jobs/{job_id}
 | --- | --- |
 | `VIDEO_REQUEST_INVALID` | 修正字段类型或必填字段 |
 | `VIDEO_OPTION_UNSUPPORTED` | 根据 `/v1/models` 能力字段隐藏不支持的选项 |
+| `VIDEO_PRICE_CHANGED` | 新任务超过美元总价上限，请刷新模型并重新确认价格 |
+| `VIDEO_PRICING_UNAVAILABLE` | 该规格暂无报价，请刷新模型或更换规格 |
 | `VIDEO_CAPACITY_EXHAUSTED` | 延迟后重试或切换模型 |
 | `VIDEO_UPSTREAM_UNAVAILABLE` | 按退避策略重试，不要立即判定任务失败 |
 | `INSUFFICIENT_BALANCE` | 提示充值，不要重试 |
 | `VIDEO_GENERATION_FAILED` | 读取安全的 `upstream_code`，修正参数后重新创建 |
 
-## 6. 上游扩展约定
+## 6. 模型更新
 
-新增上游只需要在后台新增视频账号，选择对应协议适配器，配置模型映射、能力和售价。对外 API 不变：模型发现仍走 `/v1/models`，创建仍走 `/v1/videos`，状态和成品仍走统一任务接口。上游的 `seconds`、任务状态名、参考图字段、鉴权头和结果下载 URL 均由服务端适配器转换。
-
-当前 CTMOAI 文档可参考：[MiniMax H3](https://video.ctmoai.com/docs/minimax-h3)、[Special Stable](https://video.ctmoai.com/docs/special-stable)。
+新增模型后，应用仍通过 `GET /v1/models` 发现模型、`POST /v1/videos` 创建任务，并通过统一任务接口查询、下载和取消。创建新任务前应核对模型的可用规格和报价。

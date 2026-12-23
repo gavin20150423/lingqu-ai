@@ -8,7 +8,9 @@ import (
 	"io"
 	"net/http"
 	"testing"
+	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/service"
 	"github.com/gin-gonic/gin"
 	"github.com/stretchr/testify/require"
 	"github.com/tidwall/gjson"
@@ -70,6 +72,22 @@ func TestOpenAIGatewayHandlerResponses_ShortOverloadRetryAfterRetriesSameAccount
 	_, accountIDs, _ := upstream.snapshot()
 	require.Equal(t, []int64{1, 1}, accountIDs)
 	require.Equal(t, http.StatusOK, rec.Code)
+}
+
+func TestOpenAIPilotOnlyShortExplicitOverloadCanReuseAccount(t *testing.T) {
+	f := &service.UpstreamFailoverError{
+		StatusCode: 503, RetryableOnSameAccount: true, RequestScopedTransient: true,
+		ResponseBody: []byte(`{"error":{"code":"server_is_overloaded","message":"Our servers are currently overloaded. Please try again later."}}`),
+	}
+	require.False(t, sameAccountRetryAllowed(f, 0, 1))
+	f.SameAccountRetryDelay, f.UpstreamRetryAfter = time.Millisecond, time.Millisecond
+	require.True(t, sameAccountRetryAllowed(f, 0, 1))
+	require.False(t, sameAccountRetryAllowed(f, 1, 1))
+	require.False(t, sameAccountRetryAllowed(f, 0, 0))
+	f.UpstreamRetryAfter = time.Minute
+	require.False(t, sameAccountRetryAllowed(f, 0, 1))
+	f.UpstreamRetryAfter, f.ResponseBody = time.Millisecond, []byte(`{"error":{"message":"other failure"}}`)
+	require.False(t, sameAccountRetryAllowed(f, 0, 1))
 }
 
 func TestOpenAIGatewayHandlerResponses_AllAccountsLongOverloadFailsFast503(t *testing.T) {

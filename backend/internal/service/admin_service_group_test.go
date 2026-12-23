@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -54,6 +55,43 @@ func (s *groupRepoStubForAdmin) Create(_ context.Context, g *Group) error {
 func (s *groupRepoStubForAdmin) Update(_ context.Context, g *Group) error {
 	s.updated = g
 	return nil
+}
+
+type conditionalGroupRepoStub struct {
+	*groupRepoStubForAdmin
+	version time.Time
+}
+
+func (s *conditionalGroupRepoStub) UpdateIfUnchanged(ctx context.Context, g *Group, expected time.Time) error {
+	if !s.version.Equal(expected) {
+		return ErrGroupVersionConflict
+	}
+	return s.Update(ctx, g)
+}
+
+func TestAdminService_UpdateGroup_ExpectedUpdatedAt(t *testing.T) {
+	ctx := context.Background()
+	version := time.Date(2026, 8, 20, 7, 30, 10, 123456000, time.UTC)
+	group := &Group{ID: 1, Name: "sample", Platform: PlatformOpenAI, UpdatedAt: version}
+	repo := &conditionalGroupRepoStub{groupRepoStubForAdmin: &groupRepoStubForAdmin{getByID: group}, version: version}
+	svc := &adminServiceImpl{groupRepo: repo}
+	old := version.Add(-time.Microsecond)
+	_, err := svc.UpdateGroup(ctx, group.ID, &UpdateGroupInput{ExpectedUpdatedAt: &old})
+	require.ErrorIs(t, err, ErrGroupVersionConflict)
+	require.Nil(t, repo.updated)
+
+	// The service read matches, but another writer commits before the repository write.
+	rate := 1.3
+	input := &UpdateGroupInput{ExpectedUpdatedAt: &version, RateMultiplier: &rate}
+	repo.version = version.Add(time.Microsecond)
+	_, err = svc.UpdateGroup(ctx, group.ID, input)
+	require.ErrorIs(t, err, ErrGroupVersionConflict)
+	require.Nil(t, repo.updated)
+
+	repo.version = version
+	_, err = svc.UpdateGroup(ctx, group.ID, input)
+	require.NoError(t, err)
+	require.Equal(t, rate, repo.updated.RateMultiplier)
 }
 
 func (s *groupRepoStubForAdmin) GetByID(_ context.Context, id int64) (*Group, error) {

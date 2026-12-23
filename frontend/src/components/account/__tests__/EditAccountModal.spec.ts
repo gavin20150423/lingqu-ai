@@ -174,6 +174,12 @@ function buildAccount() {
   } as any
 }
 
+function buildOpenAIOAuthParentAccount() {
+  const account = buildAccount()
+  account.type = 'oauth'
+  return account
+}
+
 function buildOpenAISparkShadowAccount() {
   const account = buildAccount()
   return {
@@ -1024,7 +1030,7 @@ describe('EditAccountModal', () => {
     })
   })
 
-  it('loads and submits the per-account OpenAI long-context billing toggle', async () => {
+  it('does not resubmit an existing long-context opt-in when editing connection settings', async () => {
     const account = buildAccount()
     account.extra = {
       openai_long_context_billing_enabled: true
@@ -1035,19 +1041,15 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const toggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('true')
-
-    await toggle.trigger('click')
+    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_long_context_billing_enabled')
   })
 
   it('loads and clears the OAuth-only Codex namespace flatten toggle', async () => {
-    const account = buildAccount()
-    account.type = 'oauth'
+    const account = buildOpenAIOAuthParentAccount()
     account.extra = {
       openai_responses_flatten_namespaces: true
     }
@@ -1257,7 +1259,7 @@ describe('EditAccountModal', () => {
     )
   })
 
-  it('defaults legacy OpenAI accounts to long-context billing disabled', async () => {
+  it('keeps long-context billing unset on legacy OpenAI account edits', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
@@ -1265,13 +1267,12 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const toggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_long_context_billing_enabled')
   })
 
   it('does not render or submit the long-context billing toggle for Spark shadow accounts', async () => {
@@ -1306,13 +1307,12 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const toggle = wrapper.get('[data-testid="openai-long-context-billing-toggle"]')
-    expect(toggle.attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_long_context_billing_enabled')
   })
 
   it('fails closed for malformed OpenAI long-context billing values', async () => {
@@ -1327,12 +1327,12 @@ describe('EditAccountModal', () => {
 
     const wrapper = mountModal(account)
 
-    expect(wrapper.get('[data-testid="openai-long-context-billing-toggle"]').attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="openai-long-context-billing-toggle"]').exists()).toBe(false)
 
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    expect(updateAccountMock.mock.calls[0]?.[1]?.extra?.openai_long_context_billing_enabled).toBe(false)
+    expect(updateAccountMock.mock.calls[0]?.[1]?.extra).not.toHaveProperty('openai_long_context_billing_enabled')
   })
 
   it('loads and submits Grok OAuth model mapping edits', async () => {
@@ -1478,21 +1478,20 @@ describe('EditAccountModal', () => {
     const wrapper = mountModal(account)
     const group = wrapper.get('[data-testid="upstream-billing-group-sync"]')
     const probe = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
-    const rate = wrapper.get('[data-testid="upstream-billing-rate-sync"]')
     expect(group.attributes('aria-checked')).toBe('false')
     await group.trigger('click')
     expect(probe.attributes('aria-checked')).toBe('true')
-    expect(rate.attributes('aria-checked')).toBe('false')
+    expect(wrapper.find('[data-testid="upstream-billing-rate-sync"]').exists()).toBe(false)
     await wrapper.get('form').trigger('submit.prevent')
     expect(updateAccountMock.mock.lastCall?.[1]).toMatchObject({
-      upstream_billing_group_sync_enabled: true, upstream_billing_rate_sync_enabled: false
+      upstream_billing_group_sync_enabled: true
     })
     await probe.trigger('click')
     expect(group.attributes('aria-checked')).toBe('false')
     wrapper.unmount()
   })
 
-  it('enabling rate sync also enables probing and stops submitting a manual rate', async () => {
+  it('ties account pricing to its own price center link and never replays a stale manual rate', async () => {
     const account = buildAccount()
     updateAccountMock.mockReset()
     checkMixedChannelRiskMock.mockReset()
@@ -1500,30 +1499,18 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const syncToggle = wrapper.get('[data-testid="upstream-billing-rate-sync"]')
-    const probeToggle = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
-    const rateInput = wrapper.get<HTMLInputElement>('[data-testid="account-rate-multiplier"]')
-    expect(syncToggle.attributes('aria-checked')).toBe('false')
-    expect(probeToggle.attributes('aria-checked')).toBe('false')
-    expect(rateInput.element.disabled).toBe(false)
-    expect(wrapper.text()).toContain('admin.accounts.billingRateMultiplierHint')
-    expect(wrapper.text()).not.toContain('admin.accounts.upstreamBilling.syncRateManagedHint')
-
-    await syncToggle.trigger('click')
-    expect(syncToggle.attributes('aria-checked')).toBe('true')
-    expect(probeToggle.attributes('aria-checked')).toBe('true')
-    expect(rateInput.element.disabled).toBe(true)
-    expect(wrapper.text()).toContain('admin.accounts.upstreamBilling.syncRateManagedHint')
-    expect(wrapper.text()).not.toContain('admin.accounts.billingRateMultiplierHint')
+    expect(wrapper.find('[data-testid="upstream-billing-rate-sync"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="account-rate-multiplier"]').exists()).toBe(false)
+    expect(wrapper.get('a[href*="tab=accounts"]').attributes('href')).toBe('/admin/price-center?tab=accounts&account=' + account.id)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     const payload = updateAccountMock.mock.calls[0]?.[1]
-    expect(payload?.upstream_billing_probe_enabled).toBe(true)
-    expect(payload?.upstream_billing_rate_sync_enabled).toBe(true)
+    expect(payload).not.toHaveProperty('upstream_billing_probe_enabled')
+    expect(payload).not.toHaveProperty('upstream_billing_rate_sync_enabled')
     expect(payload).not.toHaveProperty('rate_multiplier')
   })
 
-  it('disabling probing also disables rate sync and restores manual rate editing', async () => {
+  it('stops probing without resubmitting a manual rate', async () => {
     const account = buildAccount()
     account.extra = {
       upstream_billing_probe_enabled: true,
@@ -1535,25 +1522,19 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    const syncToggle = wrapper.get('[data-testid="upstream-billing-rate-sync"]')
     const probeToggle = wrapper.get('[data-testid="upstream-billing-auto-probe"]')
-    const rateInput = wrapper.get<HTMLInputElement>('[data-testid="account-rate-multiplier"]')
-    expect(syncToggle.attributes('aria-checked')).toBe('true')
-    expect(rateInput.element.disabled).toBe(true)
 
     await probeToggle.trigger('click')
     expect(probeToggle.attributes('aria-checked')).toBe('false')
-    expect(syncToggle.attributes('aria-checked')).toBe('false')
-    expect(rateInput.element.disabled).toBe(false)
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     const payload = updateAccountMock.mock.calls[0]?.[1]
     expect(payload?.upstream_billing_probe_enabled).toBe(false)
-    expect(payload?.upstream_billing_rate_sync_enabled).toBe(false)
-    expect(payload?.rate_multiplier).toBe(1)
+    expect(payload).not.toHaveProperty('upstream_billing_rate_sync_enabled')
+    expect(payload).not.toHaveProperty('rate_multiplier')
   })
 
-  it('disabling only rate sync keeps automatic probing enabled', async () => {
+  it('preserves an existing automatic rate setting on account changes', async () => {
     const account = buildAccount()
     account.extra = {
       upstream_billing_probe_enabled: true,
@@ -1565,16 +1546,15 @@ describe('EditAccountModal', () => {
     updateAccountMock.mockResolvedValue(account)
 
     const wrapper = mountModal(account)
-    await wrapper.get('[data-testid="upstream-billing-rate-sync"]').trigger('click')
     expect(wrapper.get('[data-testid="upstream-billing-auto-probe"]').attributes('aria-checked')).toBe(
       'true'
     )
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
 
     const payload = updateAccountMock.mock.calls[0]?.[1]
-    expect(payload?.upstream_billing_probe_enabled).toBe(true)
-    expect(payload?.upstream_billing_rate_sync_enabled).toBe(false)
-    expect(payload?.rate_multiplier).toBe(1)
+    expect(payload).not.toHaveProperty('upstream_billing_probe_enabled')
+    expect(payload).not.toHaveProperty('upstream_billing_rate_sync_enabled')
+    expect(payload).not.toHaveProperty('rate_multiplier')
   })
 
   it('clears OpenAI APIKey Responses override when set back to auto', async () => {
@@ -1639,37 +1619,15 @@ describe('EditAccountModal', () => {
     expect(updateAccountMock.mock.calls[0]?.[1]?.credentials).not.toHaveProperty('video_preauthorization_amount')
   })
 
-  it('updates XiaoAPI pricing and mapping without requiring the redacted API key', async () => {
+  it.each([undefined, 'native', 'ctmoai', 'custom_json'])('prevents the generic modal from saving retired video protocol %s', async protocol => {
     const account = buildXiaoAPIAccount()
-    updateAccountMock.mockReset().mockResolvedValue(account)
-    checkMixedChannelRiskMock.mockReset().mockResolvedValue({ has_risk: false })
-
+    if (protocol) account.credentials.video_protocol = protocol
+    updateAccountMock.mockReset()
     const wrapper = mountModal(account)
-
-    expect(wrapper.get<HTMLInputElement>('[data-testid="xiao-price-base-0"]').element.value).toBe('0.12')
-    await wrapper.get('[data-testid="xiao-price-base-0"]').setValue('0.25')
-    await wrapper.get('[data-testid="xiao-mapping-upstream-0"]').setValue('provider-video-v3')
     await wrapper.get('form#edit-account-form').trigger('submit.prevent')
-
-    expect(updateAccountMock).toHaveBeenCalledTimes(1)
-    const payload = updateAccountMock.mock.calls[0]?.[1]
-    expect(payload?.upstream_billing_probe_enabled).toBe(false)
-    expect(payload?.upstream_billing_rate_sync_enabled).toBe(false)
-    expect(payload?.credentials).not.toHaveProperty('api_key')
-    expect(payload?.credentials?.base_url).toBe('https://video-provider.example/api')
-    expect(payload?.credentials?.model_mapping).toEqual({
-      'video-public': 'provider-video-v3'
-    })
-    expect(payload?.credentials?.video_pricing).toEqual([
-      {
-        model: 'video-public',
-        resolution: '720p',
-        price_per_second: 0.25,
-        audio_price_per_second: 0.03,
-        default_resolution: true,
-        default_duration: 8
-      }
-    ])
+    await flushPromises()
+    expect(updateAccountMock).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
 	it('submits OpenAI quota auto-pause thresholds in extra', async () => {

@@ -129,10 +129,20 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 
 	// 分组利润控制：alpha search 文本入口请求级装门并固定 pricingAt
 	//（记录路径经 service.OpenAIPricingAtFromContext 从请求 ctx 回读）。
-	asPricingCtx, _ := h.gatewayService.WithOpenAIRequestPricingContext(c.Request.Context(), apiKey.GroupID)
+	asPricingCtx, _ := h.gatewayService.WithOpenAIRequestPricingContextAt(c.Request.Context(), apiKey.GroupID, requestStart)
 	c.Request = c.Request.WithContext(asPricingCtx)
 
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for {
+		pilot.release(c.Request.Context())
+		if failoverClientGone(c) {
+			return
+		}
+		if subPilotRetryShouldStop(c) {
+			h.handleFailoverExhausted(c, lastFailoverErr, false)
+			return
+		}
 		selection, _, err := h.gatewayService.SelectAccountWithSchedulerForCapability(
 			c.Request.Context(),
 			apiKey.GroupID,
@@ -168,6 +178,12 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 
+		if !pilot.startHTTP(c, selection) {
+			if !failoverClientGone(c) {
+				h.handleFailoverExhausted(c, lastFailoverErr, false)
+			}
+			return
+		}
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
@@ -186,6 +202,15 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 		account = selection.Account
+		if service.SubPilotRetryBudgetExhausted(c.Request.Context()) || failoverClientGone(c) {
+			if accountRelease != nil {
+				accountRelease()
+			}
+			if !failoverClientGone(c) {
+				h.handleFailoverExhausted(c, lastFailoverErr, false)
+			}
+			return
+		}
 		service.SetOpsLatencyMs(c, service.OpsRoutingLatencyMsKey, time.Since(routingStart).Milliseconds())
 		writerSizeBeforeForward := c.Writer.Size()
 		forwardStart := time.Now()
@@ -198,21 +223,28 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 		}()
 		service.SetOpsLatencyMs(c, service.OpsResponseLatencyMsKey, time.Since(forwardStart).Milliseconds())
 
+		var failoverErr *service.UpstreamFailoverError
+		isFailover := errors.As(err, &failoverErr)
+		if isFailover && openAIAlphaSearchToolRejection(failoverErr) {
+			pilot.release(c.Request.Context())
+		}
+		outcome := pilot.finishHTTP(c, apiKey, requestedModel, sessionHash, false, result, err)
 		if err == nil {
-			h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, account.GetMappedModel(requestedModel), true, nil)
+			// Non-2xx passthrough returns (nil, nil). It is neither billable
+			// nor evidence that a previously failing account recovered.
 			if result != nil {
-				h.recordAlphaSearchUsage(c, apiKey, account, subscription, channelMapping, requestedModel, body, result, selection, sessionHash, subject.UserID)
+				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, account.GetMappedModel(requestedModel), true, nil)
+				h.recordAlphaSearchUsage(c, apiKey, account, subscription, channelMapping, requestedModel, body, result, outcome, sessionHash, subject.UserID)
 			}
 			return
 		}
 
-		var failoverErr *service.UpstreamFailoverError
-		if !errors.As(err, &failoverErr) {
+		if failoverClientGone(c) {
+			reqLog.Info("openai_alpha_search.forward_aborted_client_disconnected", zap.Int64("account_id", account.ID), zap.Error(err))
+			return
+		}
+		if !isFailover {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
-			if failoverClientGone(c) {
-				reqLog.Info("openai_alpha_search.forward_aborted_client_disconnected", zap.Int64("account_id", account.ID), zap.Error(err))
-				return
-			}
 			if c.Writer.Size() == writerSizeBeforeForward {
 				h.errorResponse(c, http.StatusBadGateway, "upstream_error", "Upstream request failed")
 			}
@@ -220,18 +252,15 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 			return
 		}
 
-		if failoverErr.Reason != service.OpenAIAlphaSearchRejectedReason {
+		if failoverErr.Reason != service.OpenAIAlphaSearchRejectedReason && failoverErr.ShouldReportAccountScheduleFailure() {
 			h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestedModel, false, result), false, nil, err)
 		}
 		if c.Writer.Size() != writerSizeBeforeForward {
 			h.handleFailoverExhausted(c, failoverErr, true)
 			return
 		}
-		if failoverClientGone(c) {
-			reqLog.Info("openai_alpha_search.failover_aborted_client_disconnected",
-				zap.Int64("account_id", account.ID),
-				zap.Int("upstream_status", failoverErr.StatusCode),
-			)
+		if subPilotRetryShouldStop(c) || !failoverErr.ShouldRetryNextAccount() {
+			h.handleFailoverExhausted(c, failoverErr, false)
 			return
 		}
 		if !subPilotRetryRequiresNextAccount(c) && failoverErr.RetryableOnSameAccount {
@@ -248,10 +277,11 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 					zap.Duration("retry_budget_remaining", sameAccountRetryBudgetRemaining(failoverErr)),
 				}, failoverErr)
 				reqLog.Warn("openai_alpha_search.same_account_retry", retryFields...)
-				select {
-				case <-c.Request.Context().Done():
+				if !waitOpenAIPilotRetry(c.Request.Context(), retryDelay) {
+					if !failoverClientGone(c) {
+						h.handleFailoverExhausted(c, failoverErr, false)
+					}
 					return
-				case <-time.After(retryDelay):
 				}
 				continue
 			}
@@ -281,6 +311,19 @@ func (h *OpenAIGatewayHandler) AlphaSearch(c *gin.Context) {
 // recordAlphaSearchUsage 为一次成功的 alpha/search 网页搜索落按次计费用量行
 // （上游不返回 usage 字段，按 WebSearchCalls 走分组单价 × 倍率的按次口径）。
 // 与 images 一致使用 mandatory 池提交，池满时同步兜底执行，保证扣费不丢。
+// Mirror the service's endpoint-specific policy: tool permission failures
+// must not disable otherwise healthy credentials for ordinary Responses.
+func openAIAlphaSearchToolRejection(err *service.UpstreamFailoverError) bool {
+	switch err.StatusCode {
+	case http.StatusUnauthorized, http.StatusNotFound, http.StatusMethodNotAllowed:
+		return true
+	case http.StatusForbidden:
+		return err.Reason != service.OpenAIUpstreamAccessStateReason
+	default:
+		return err.Reason == service.OpenAIAlphaSearchRejectedReason
+	}
+}
+
 func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 	c *gin.Context,
 	apiKey *service.APIKey,
@@ -290,7 +333,7 @@ func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 	requestedModel string,
 	body []byte,
 	result *service.OpenAIForwardResult,
-	selection *service.AccountSelectionResult,
+	outcome openAIPilotOutcome,
 	sessionHash string,
 	userID int64,
 ) {
@@ -315,7 +358,8 @@ func (h *OpenAIGatewayHandler) recordAlphaSearchUsage(
 			UserAgent:          userAgent,
 			IPAddress:          clientIP,
 			RequestPayloadHash: requestPayloadHash,
-			SubPilotLeaseID:    selection.SubPilotLeaseID,
+			SubPilotLeaseID:    outcome.leaseID,
+			SubPilotRequestID:  outcome.requestID,
 			SubPilotSessionKey: sessionHash,
 			APIKeyService:      h.apiKeyService,
 			QuotaPlatform:      quotaPlatform,

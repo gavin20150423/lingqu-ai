@@ -219,7 +219,7 @@ const mountView = () =>
         PlatformIcon: true,
         Icon: true,
         GroupCapacityBadge: true,
-        GroupRateMultipliersModal: true,
+        RouterLink: true,
         GroupRPMOverridesModal: true,
         ReasoningEffortPolicyFields: true,
         CodexManifestAccountsField: CodexManifestAccountsFieldStub,

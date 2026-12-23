@@ -1,4 +1,4 @@
-import { artwork, works } from './works'
+import { works } from './works'
 
 // A strip of cylindrical screens. Each screen spans 60 degrees. The optical
 // axis is fixed, and the helical pitch lifts the previous frame to the left.
@@ -98,10 +98,10 @@ export function createReel(canvas: HTMLCanvasElement, refresh: () => void) {
   const time = gl.getUniformLocation(shader, 'time')
   const layer = gl.getUniformLocation(shader, 'layer')
   const textures = new Map<number, WebGLTexture>()
-  const images = works.map((_, i) => {
-    const img = new Image()
-    img.onload = () => {
-      const texture = gl.createTexture()
+  return {
+    // Share the decoded card with the HTML fallback and its CORS handling.
+    texture(i: number, img: HTMLImageElement) {
+      const texture = textures.get(i) ?? gl.createTexture()
       if (!texture) return
       gl.bindTexture(gl.TEXTURE_2D, texture)
       gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, img)
@@ -110,11 +110,7 @@ export function createReel(canvas: HTMLCanvasElement, refresh: () => void) {
       gl.generateMipmap(gl.TEXTURE_2D)
       textures.set(i, texture)
       refresh()
-    }
-    img.src = artwork(i)
-    return img
-  })
-  return {
+    },
     resize(width: number, height: number, card: number) {
       const dpr = Math.min(devicePixelRatio, 2, 2400 / width)
       canvas.width = Math.round(width * dpr)
@@ -136,7 +132,6 @@ export function createReel(canvas: HTMLCanvasElement, refresh: () => void) {
       return textures.has(Math.round(cursor)) && !gl.isContextLost()
     },
     dispose() {
-      images.forEach(img => { img.onload = null })
       textures.forEach(texture => gl.deleteTexture(texture))
       gl.deleteProgram(shader)
     },

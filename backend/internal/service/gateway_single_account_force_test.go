@@ -14,6 +14,10 @@ import (
 	"github.com/stretchr/testify/require"
 )
 
+func (s *GatewayService) tryForceSingleAccountGroup(ctx context.Context, groupID *int64) (*AccountSelectionResult, bool, error) {
+	return s.tryForceSingleAccountGroupForModel(ctx, groupID, "", "", false)
+}
+
 func TestGatewaySingleAccountGroupForce(t *testing.T) {
 	ctx := context.Background()
 

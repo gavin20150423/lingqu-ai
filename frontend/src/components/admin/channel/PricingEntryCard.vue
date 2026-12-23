@@ -39,6 +39,10 @@
         </div>
 
         <!-- Billing mode badge -->
+        <span v-if="enableTimePricing && entry.time_pricing?.periods.length"
+          class="shrink-0 text-xs text-gray-500 dark:text-gray-400">
+          {{ t('admin.channels.form.timeSlotsCount', { count: entry.time_pricing.periods.length }) }}
+        </span>
         <span
           class="flex-shrink-0 rounded-full bg-primary-100 px-2 py-0.5 text-xs font-medium text-primary-700 dark:bg-primary-900/30 dark:text-primary-300"
         >
@@ -52,7 +56,7 @@
       </div>
 
       <!-- Remove button (always visible, stop propagation) -->
-      <button
+      <button v-if="!linkedPrice"
         type="button"
         @click.stop="emit('remove')"
         class="flex-shrink-0 rounded p-1 text-gray-400 hover:text-red-500"
@@ -68,7 +72,10 @@
     >
       <div class="collapsible-inner">
         <!-- Header: Models + Billing Mode -->
-        <div class="mt-3 flex items-start gap-2">
+        <div v-if="linkedPrice" class="mt-3 text-xs">
+          <strong>{{ entry.models.join('、') }}</strong> · 基础单价、分时和阶梯由「模型价格」管理，可在此调整服务和思考倍率。
+        </div>
+        <div v-else class="mt-3 flex flex-wrap items-start gap-2">
           <div class="flex-1">
             <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
               {{ t('admin.channels.form.models') }} <span class="text-red-500">*</span>
@@ -102,11 +109,12 @@
         <!-- Token mode -->
         <div v-if="entry.billing_mode === 'token'">
           <!-- Default prices (fallback when no interval matches) -->
-          <label class="mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400">
+          <label v-if="!linkedPrice" class="mt-3 block text-xs font-medium text-gray-500 dark:text-gray-400">
             {{ t('admin.channels.form.defaultPrices') }}
             <span class="ml-1 font-normal text-gray-400">$/MTok</span>
           </label>
           <div class="pricing-default-grid mt-1 grid gap-2">
+            <template v-if="!linkedPrice">
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.inputPrice') }}</label>
               <input :value="entry.input_price" @input="emitField('input_price', ($event.target as HTMLInputElement).value)"
@@ -137,6 +145,7 @@
               <input :value="entry.cache_read_price" @input="emitField('cache_read_price', ($event.target as HTMLInputElement).value)"
                 type="number" step="any" min="0" class="input mt-0.5 text-sm" :placeholder="t('admin.channels.form.pricePlaceholder')" />
             </div>
+            </template>
             <div>
               <label class="text-xs text-gray-400">{{ t('admin.channels.form.imageInputPrice') }}</label>
               <input :value="entry.image_input_price" @input="emitField('image_input_price', ($event.target as HTMLInputElement).value)"
@@ -168,7 +177,7 @@
           </div>
 
           <!-- Channel token intervals; the group long-context toggle controls whether tiers apply. -->
-          <div v-if="!hideTokenIntervals" class="mt-3">
+          <div v-if="!linkedPrice && !hideTokenIntervals" class="mt-3">
             <div class="flex items-center justify-between">
               <label class="text-xs font-medium text-gray-500 dark:text-gray-400">
                 {{ t('admin.channels.form.intervals') }}
@@ -192,8 +201,17 @@
             </div>
           </div>
 
+          <button
+            v-if="!linkedPrice && enableTimePricing && !entry.time_pricing?.periods.length && !entry.intervals.length && supportsDeepSeekSchedule(entry.models)"
+            type="button"
+            data-testid="apply-deepseek-hours"
+            class="mt-3 text-left text-xs text-primary-600 hover:underline dark:text-primary-400"
+            @click="applyDeepSeekHours"
+          >
+            {{ t('admin.channels.form.deepSeekHours') }}
+          </button>
           <TimePricingSection
-            v-if="enableTimePricing"
+            v-if="!linkedPrice && enableTimePricing"
             :model-value="entry.time_pricing"
             @update:model-value="emit('update', { ...entry, time_pricing: $event })"
           />
@@ -317,6 +335,7 @@ import Icon from '@/components/icons/Icon.vue'
 import IntervalRow from './IntervalRow.vue'
 import ModelTagInput from './ModelTagInput.vue'
 import TimePricingSection from './TimePricingSection.vue'
+import { baseSchedule, scheduleToForm, supportsDeepSeekSchedule } from './domesticPricing'
 import type { PricingFormEntry, IntervalFormEntry } from './types'
 import { perTokenToMTok, getPlatformTagClass, isValidPositiveMultiplier, validateReasoningEffortMultipliers } from './types'
 import { REASONING_EFFORT_LEVELS, type ReasoningEffortLevel } from '@/constants/channel'
@@ -331,6 +350,7 @@ const props = withDefaults(defineProps<{
   hideTokenIntervals?: boolean
   enableTimePricing?: boolean
   enableTierMultipliers?: boolean
+  linkedPrice?: boolean
 }>(), {
   hideTokenIntervals: false,
   enableTimePricing: false,
@@ -344,6 +364,11 @@ const emit = defineEmits<{
 
 // Collapse state: entries with existing models default to collapsed
 const collapsed = ref(props.entry.models.length > 0)
+
+function applyDeepSeekHours() {
+  const time = scheduleToForm(baseSchedule('deepseek'))
+  if (time) emit('update', { ...props.entry, time_pricing: time })
+}
 
 const billingModeOptions = computed(() => [
   { value: 'token', label: t('admin.channels.billingMode.token') },
@@ -420,7 +445,9 @@ function removeInterval(idx: number) {
   emit('update', { ...props.entry, intervals })
 }
 
+let modelLookup = 0
 async function onModelsUpdate(newModels: string[]) {
+  const lookup = ++modelLookup
   const oldModels = props.entry.models
   emit('update', { ...props.entry, models: newModels })
 
@@ -439,6 +466,13 @@ async function onModelsUpdate(newModels: string[]) {
   // 查询第一个新增模型的默认价格
   try {
     const result = await channelsAPI.getModelDefaultPricing(addedModels[0])
+    // A delayed lookup can return after another model was chosen or a price
+    // template was applied. Never overwrite a newer draft.
+    const current = props.entry
+    if (lookup !== modelLookup || (current !== e && current.models.join() !== newModels.join()) ||
+      current.billing_mode !== 'token' || current.input_price != null || current.output_price != null ||
+      current.cache_read_price != null || current.cache_write_price != null || current.cache_write_1h_price != null ||
+      current.cache_write_12h_price != null || current.image_input_price != null || current.image_output_price != null) return
     if (result.found) {
       emit('update', {
         ...props.entry,

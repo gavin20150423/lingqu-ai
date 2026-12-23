@@ -100,8 +100,14 @@ export async function updateAssignee(
   return data
 }
 
-export async function unreadCount(): Promise<{ count: number }> {
-  const { data } = await apiClient.get<{ count: number }>('/admin/conversations/unread-count')
+export interface AdminUnreadSummary {
+  count: number
+  message_count?: number
+  latest_message_id?: number
+}
+
+export async function unreadCount(): Promise<AdminUnreadSummary> {
+  const { data } = await apiClient.get<AdminUnreadSummary>('/admin/conversations/unread-count')
   return data
 }
 

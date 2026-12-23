@@ -1,540 +1,219 @@
 <template>
   <UserWorkspaceLayout>
-    <div class="lingqu-console-page lingqu-billing lingqu-billing-page">
-      <section class="lingqu-billing__actions" aria-label="账单功能">
-        <router-link
-          v-for="item in actionCards"
-          :key="item.path"
-          :to="item.path"
-          class="lingqu-billing__action-card"
-        >
-          <span :class="item.className">
-            <Icon :name="item.icon" size="lg" />
-          </span>
-          <div>
-            <small>{{ item.kicker }}</small>
-            <strong>{{ item.title }}</strong>
-            <p>{{ item.description }}</p>
+    <div class="ledger">
+      <div class="ledger-top" :class="{ solo: !showSubscriptions }">
+        <section class="funds">
+          <svg viewBox="0 0 320 260" aria-hidden="true">
+            <defs>
+              <linearGradient id="ledger-wave" x1="0" y1="0" x2="1" y2="1">
+                <stop stop-color="#65ddea" /><stop offset=".54" stop-color="#8baaff" /><stop offset="1" stop-color="#bb82ff" />
+              </linearGradient>
+            </defs>
+            <g fill="none" stroke="url(#ledger-wave)" stroke-width=".9">
+              <ellipse v-for="n in 28" :key="n" cx="192" cy="131" :rx="143 - n * 1.7" :ry="49 + n * .8"
+                :transform="'rotate(' + (-52 + n * 2.9) + ' 192 131)'" />
+            </g>
+          </svg>
+          <h2><Icon name="creditCard" size="sm" />可用余额</h2>
+          <strong><small>$</small>{{ balance.toFixed(2) }}</strong>
+          <p v-if="low" class="caution">余额已低于提醒阈值</p>
+          <p v-else>用于按量计费的请求</p>
+          <div class="links">
+            <RouterLink v-if="showPayment && menu?.purchase !== false" class="fund" to="/purchase"><Icon name="plus" size="sm" />充值余额</RouterLink>
+            <RouterLink to="/redeem"><Icon name="gift" size="sm" />兑换码</RouterLink>
           </div>
-          <Icon name="chevronRight" size="md" />
-        </router-link>
-      </section>
+        </section>
 
-      <section class="lingqu-billing__overview" aria-label="账单概览">
-        <article class="lingqu-billing__balance">
-          <small>账户余额</small>
-          <strong>${{ balanceText }}</strong>
-          <p :class="{ 'lingqu-billing__warning': balanceLow }">
-            {{ balanceLow ? '余额偏低，建议及时补充。' : '余额充足，可以继续稳定调用。' }}
-          </p>
-        </article>
-
-        <article v-for="item in summaryCards" :key="item.label" class="lingqu-billing__summary-card">
-          <span :class="item.className">
-            <Icon :name="item.icon" size="md" />
-          </span>
-          <small>{{ item.label }}</small>
-          <strong>{{ item.value }}</strong>
-        </article>
-      </section>
-
-      <section class="lingqu-billing__mini-grid">
-        <article class="lingqu-billing__panel">
-          <div class="lingqu-billing__panel-head">
-            <div>
-              <span class="lingqu-console-eyebrow">订阅状态</span>
-              <h2>当前可用套餐</h2>
+        <section v-if="showSubscriptions" class="allowance">
+          <header>
+            <h2><Icon name="badge" size="sm" />订阅额度</h2>
+            <RouterLink v-if="menu?.subscriptions !== false" to="/subscriptions">查看用量<Icon name="chevronRight" size="xs" /></RouterLink>
+          </header>
+          <div v-if="subscriptionError" class="placeholder">订阅读取失败 <button @click="loadSubscriptions">重试</button></div>
+          <template v-else-if="active">
+            <div class="plan-row">
+              <select v-if="subscriptions.length > 1" v-model.number="selected" aria-label="切换订阅">
+                <option v-for="sub in subscriptions" :key="sub.id" :value="sub.id">{{ nameOf(sub) }}</option>
+              </select>
+              <strong v-else>{{ nameOf(active) }}</strong>
+              <span>{{ active.expires_at ? dateOnly(active.expires_at) + ' 到期' : '长期有效' }}</span>
             </div>
-            <router-link to="/subscriptions">查看全部</router-link>
-          </div>
-
-          <div v-if="loadingSubscriptions" class="lingqu-billing__loading">订阅加载中...</div>
-          <div v-else-if="activeSubscriptions.length === 0" class="lingqu-billing__empty">
-            <Icon name="badge" size="lg" />
-            <p>暂无可用订阅，可以选择一个套餐开启更稳定的调用额度。</p>
-          </div>
-          <div v-else class="lingqu-billing__subscription-list">
-            <article v-for="subscription in activeSubscriptions.slice(0, 3)" :key="subscription.id">
-              <div>
-                <strong>{{ subscription.group?.name || `套餐 #${subscription.group_id}` }}</strong>
-                <small>{{ formatSubscriptionTime(subscription.expires_at) }}</small>
-              </div>
-              <span>{{ subscription.status === 'active' ? '可用' : '需处理' }}</span>
-            </article>
-          </div>
-        </article>
-
-        <article class="lingqu-billing__panel">
-          <div class="lingqu-billing__panel-head">
-            <div>
-              <span class="lingqu-console-eyebrow">最近订单</span>
-              <h2>支付进度</h2>
+            <div v-for="quota in quotas" :key="quota.key" class="meter">
+              <div><span>{{ quota.label }}已用</span><span><b>${{ quota.used.toFixed(2) }}</b> / ${{ quota.limit.toFixed(2) }}</span></div>
+              <progress :aria-label="quota.label + '已用额度'" :max="quota.limit" :value="quota.used" :class="{ near: quota.percentage >= 90 }" />
             </div>
-            <router-link to="/orders">订单列表</router-link>
+            <p v-if="!quotas.length">当前订阅未设置日、周或月额度上限。</p>
+          </template>
+          <div v-else-if="subscriptionStore.loading" class="placeholder">正在读取订阅…</div>
+          <div v-else class="placeholder">
+            暂无生效中的订阅
+            <RouterLink v-if="showPayment && menu?.['subscription-plans'] !== false" to="/subscription-plans">浏览套餐<Icon name="arrowRight" size="sm" /></RouterLink>
           </div>
+        </section>
+      </div>
 
-          <div v-if="loadingOrders" class="lingqu-billing__loading">订单加载中...</div>
-          <div v-else-if="recentOrders.length === 0" class="lingqu-billing__empty">
-            <Icon name="document" size="lg" />
-            <p>还没有订单记录。</p>
-          </div>
-          <div v-else class="lingqu-billing__order-list">
-            <article v-for="order in recentOrders" :key="order.id">
-              <div>
-                <strong>#{{ order.id }}</strong>
-                <small>{{ formatDate(order.created_at) }}</small>
-              </div>
-              <span>{{ order.status }}</span>
-              <b>{{ formatOrderAmount(order) }}</b>
-            </article>
-          </div>
-        </article>
+      <section v-if="showPayment" class="transactions">
+        <header>
+          <h2>最近订单</h2>
+          <RouterLink to="/orders">全部订单<Icon name="chevronRight" size="xs" /></RouterLink>
+        </header>
+        <div v-if="ordersError" class="placeholder">订单读取失败 <button @click="loadOrders">重试</button></div>
+        <div v-else-if="loadingOrders" class="placeholder">正在读取订单…</div>
+        <div v-else-if="!orders.length" class="placeholder">还没有订单，充值或订阅后会显示在这里。</div>
+        <ul v-else>
+          <li v-for="order in orders" :key="order.id">
+            <i :class="order.order_type"><Icon :name="order.order_type === 'subscription' ? 'badge' : order.order_type === 'shop' ? 'gift' : 'creditCard'" /></i>
+            <div class="kind">
+              <strong>{{ order.order_type === 'subscription' ? '套餐订阅' : order.order_type === 'shop' ? '商城订单' : '余额充值' }}</strong>
+              <small>{{ order.out_trade_no || '#' + order.id }}</small>
+            </div>
+            <time>{{ formatDateTimeToMinute(order.created_at) }}</time>
+            <span class="method">{{ t('payment.methods.' + order.payment_type, order.payment_type) }}</span>
+            <strong class="amount">{{ currencySymbol(order.currency) }}{{ order.pay_amount.toFixed(2) }}</strong>
+            <div class="status"><OrderStatusBadge :status="order.status" /></div>
+          </li>
+        </ul>
       </section>
     </div>
   </UserWorkspaceLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, watch } from 'vue'
+import { useI18n } from 'vue-i18n'
 import UserWorkspaceLayout from '@/components/layout/UserWorkspaceLayout.vue'
 import Icon from '@/components/icons/Icon.vue'
-import { useAppStore, useSubscriptionStore } from '@/stores'
-import { useAuthStore } from '@/stores/auth'
+import OrderStatusBadge from '@/components/payment/OrderStatusBadge.vue'
+import { currencySymbol } from '@/components/payment/currency'
+import { useAppStore, useSubscriptionStore, useAuthStore } from '@/stores'
 import { paymentAPI } from '@/api/payment'
-import type { PaymentOrder } from '@/types/payment'
+import type { PaymentOrder, SubscriptionPlan } from '@/types/payment'
+import type { UserSubscription } from '@/types'
+import { formatDateTimeToMinute } from '@/utils/format'
+import { subscriptionQuotas } from '@/utils/subscriptionQuota'
 
-const appStore = useAppStore()
-const authStore = useAuthStore()
+const { t } = useI18n()
+const auth = useAuthStore()
+const app = useAppStore()
 const subscriptionStore = useSubscriptionStore()
-
-const loadingOrders = ref(false)
-const recentOrders = ref<PaymentOrder[]>([])
-
-const user = computed(() => authStore.user)
-const activeSubscriptions = computed(() => subscriptionStore.activeSubscriptions)
-const loadingSubscriptions = computed(() => subscriptionStore.loading)
-const balanceText = computed(() => Number(user.value?.balance || 0).toFixed(2))
-const balanceLowThreshold = computed(() => appStore.cachedPublicSettings?.balance_low_notify_threshold ?? 0)
-const balanceLow = computed(() => {
-  const threshold = balanceLowThreshold.value
-  return threshold > 0 && Number(user.value?.balance || 0) <= threshold
+const balance = computed(() => Number(auth.user?.balance || 0))
+const low = computed(() => {
+  const threshold = app.cachedPublicSettings?.balance_low_notify_threshold ?? 0
+  return threshold > 0 && balance.value <= threshold
 })
+const menu = computed(() => app.cachedPublicSettings?.user_menu_config?.visibility)
+const showPayment = computed(() => app.cachedPublicSettings?.payment_enabled === true)
+const showSubscriptions = computed(() => app.cachedPublicSettings?.subscription_enabled !== false)
+const selected = ref<number>()
+const subscriptions = computed(() => subscriptionStore.activeSubscriptions)
+const active = computed(() => subscriptions.value.find(item => item.id === selected.value) || subscriptions.value[0])
+const quotas = computed(() => active.value ? subscriptionQuotas(active.value) : [])
+const plans = ref<SubscriptionPlan[]>([])
+const subscriptionError = ref(false)
+const orders = ref<PaymentOrder[]>([])
+const loadingOrders = ref(false)
+const ordersError = ref(false)
 
-const completedOrderCount = computed(() => recentOrders.value.filter(order => order.status === 'COMPLETED').length)
-const pendingOrderCount = computed(() => recentOrders.value.filter(order => order.status === 'PENDING').length)
-
-const summaryCards = computed(() => [
-  {
-    label: '可用订阅',
-    value: activeSubscriptions.value.length,
-    icon: 'badge' as const,
-    className: 'lingqu-billing__summary-icon lingqu-billing__summary-icon--cyan'
-  },
-  {
-    label: '待支付订单',
-    value: pendingOrderCount.value,
-    icon: 'clock' as const,
-    className: 'lingqu-billing__summary-icon lingqu-billing__summary-icon--yellow'
-  },
-  {
-    label: '完成订单',
-    value: completedOrderCount.value,
-    icon: 'checkCircle' as const,
-    className: 'lingqu-billing__summary-icon lingqu-billing__summary-icon--mint'
-  }
-])
-
-const actionCards = [
-  {
-    path: '/purchase',
-    kicker: '补充账户余额',
-    title: '充值',
-    description: '补足调用额度。',
-    icon: 'creditCard' as const,
-    className: 'lingqu-billing__action-icon lingqu-billing__action-icon--pink'
-  },
-  {
-    path: '/subscription-plans',
-    kicker: '选择模型与额度',
-    title: '订阅套餐',
-    description: '购买或续费独立套餐额度。',
-    icon: 'badge' as const,
-    className: 'lingqu-billing__action-icon lingqu-billing__action-icon--cyan'
-  },
-  {
-    path: '/subscriptions',
-    kicker: '查看额度和到期',
-    title: '我的订阅',
-    description: '额度和到期时间。',
-    icon: 'badge' as const,
-    className: 'lingqu-billing__action-icon lingqu-billing__action-icon--cyan'
-  },
-  {
-    path: '/orders',
-    kicker: '支付和退款记录',
-    title: '我的订单',
-    description: '支付状态和记录。',
-    icon: 'document' as const,
-    className: 'lingqu-billing__action-icon lingqu-billing__action-icon--yellow'
-  },
-  {
-    path: '/redeem',
-    kicker: '兑换码入口',
-    title: '兑换',
-    description: '兑换余额或套餐。',
-    icon: 'gift' as const,
-    className: 'lingqu-billing__action-icon lingqu-billing__action-icon--mint'
-  }
-]
-
-function formatDate(value?: string): string {
-  if (!value) return '-'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '-'
-  return date.toLocaleDateString('zh-CN', {
-    month: '2-digit',
-    day: '2-digit'
-  })
+function nameOf(sub: UserSubscription) {
+  const group = sub.group?.name || '订阅 #' + sub.group_id
+  const plan = plans.value.find(p => p.id === sub.plan_id)
+  return plan ? group.replace(/\s*订阅$/, '') + ' ' + plan.name : group
 }
 
-function formatSubscriptionTime(value: string | null): string {
-  if (!value) return '长期有效'
-  const date = new Date(value)
-  if (Number.isNaN(date.getTime())) return '时间待确认'
-  const days = Math.max(0, Math.ceil((date.getTime() - Date.now()) / (1000 * 60 * 60 * 24)))
-  return `${days} 天后到期`
+function dateOnly(value: string) {
+  return new Date(value).toLocaleDateString('zh-CN', { year: 'numeric', month: '2-digit', day: '2-digit' })
 }
 
-function formatOrderAmount(order: PaymentOrder): string {
-  const amount = Number(order.pay_amount || order.amount || 0)
-  const currency = order.currency || 'USD'
-  if (currency.toUpperCase() === 'CNY') return `¥${amount.toFixed(2)}`
-  return `$${amount.toFixed(2)}`
+async function loadSubscriptions() {
+  subscriptionError.value = false
+  try {
+    const list = await subscriptionStore.fetchActiveSubscriptions()
+    selected.value = list[0]?.id
+  } catch {
+    subscriptionError.value = true
+  }
 }
 
 async function loadOrders() {
+  ordersError.value = false
   loadingOrders.value = true
   try {
-    const response = await paymentAPI.getMyOrders({ page: 1, page_size: 3 })
-    recentOrders.value = response.data.items || []
-  } catch (error) {
-    console.warn('Failed to load billing orders:', error)
+    const response = await paymentAPI.getMyOrders({ page: 1, page_size: 6 })
+    orders.value = response.data.items || []
+  } catch {
+    ordersError.value = true
   } finally {
     loadingOrders.value = false
   }
 }
 
-onMounted(() => {
-  authStore.refreshUser().catch((error) => {
-    console.warn('Failed to refresh billing user:', error)
-  })
-  appStore.fetchPublicSettings().catch((error) => {
-    console.warn('Failed to load billing settings:', error)
-  })
-  subscriptionStore.fetchActiveSubscriptions().catch((error) => {
-    console.warn('Failed to load billing subscriptions:', error)
-  })
-  loadOrders()
-})
+watch(showPayment, enabled => { if (enabled) loadOrders() }, { immediate: true })
+watch([showPayment, showSubscriptions, () => subscriptions.value.length], ([pay, subs, count]) => {
+  if (pay && subs && count) paymentAPI.getPlans().then(res => { plans.value = res.data }).catch(() => { plans.value = [] })
+}, { immediate: true })
+onMounted(() => { if (showSubscriptions.value) loadSubscriptions() })
 </script>
 
 <style scoped>
-.lingqu-billing {
-  --billing-ink: #211f1c;
-  --billing-line: rgba(33, 31, 28, 0.1);
-  --billing-shadow: 0 10px 26px rgba(29, 42, 42, 0.07);
+.ledger { display:grid; gap:20px; font-size:13px; color:var(--soft); font-variant-numeric:tabular-nums }
+.ledger section { min-width:0; border:1px solid var(--edge); border-radius:18px; padding:clamp(18px,2vw,30px); background:var(--panel) }
+.ledger-top { display:grid; grid-template-columns:1fr 1.18fr; gap:20px }
+.ledger-top.solo { grid-template-columns:1fr }
+.ledger header,.ledger h2,.ledger a,.links,.plan-row,.meter div,.placeholder { display:flex; align-items:center }
+.ledger header,.plan-row,.meter div { justify-content:space-between; gap:12px }
+.ledger h2 { font-size:16px; font-weight:600; gap:9px; color:var(--fg) }
+.ledger h2 :deep(svg) { color:var(--cyan) }
+.ledger a,.ledger button { color:var(--accent); gap:5px }
+.ledger a:hover,.ledger button:hover { color:var(--ui-ink-light,white) }
+.ledger .funds {
+  display:flex; flex-direction:column; align-items:flex-start; isolation:isolate; position:relative; overflow:hidden;
+  background:radial-gradient(ellipse at 95% 18%,var(--ui-wash-glow,#283255),transparent 53%),linear-gradient(115deg,var(--ui-wash,#132436),var(--ui-wash-end,#191c32));
+  border-color:var(--ui-line-light,#2d3c54);
 }
-
-.lingqu-billing__overview {
-  display: grid;
-  grid-template-columns: minmax(18rem, 1.55fr) repeat(3, minmax(0, 1fr));
-  gap: 0.75rem;
+.funds > svg { position:absolute; right:-1%; height:110%; top:-5%; width:58%; opacity:.55; z-index:-1; pointer-events:none }
+.funds strong { color:var(--fg); font-size:clamp(35px,3.1vw,54px); letter-spacing:-.04em; font-weight:600; line-height:1.25; margin:25px 0 5px; overflow-wrap:anywhere; max-width:100% }
+.funds small { font-size:.65em; margin-right:5px; color:var(--cyan) }
+.funds p { padding-bottom:28px }
+.caution { color:var(--ui-warning,#ffbf86) }
+.links { margin-top:auto; gap:10px; flex-wrap:wrap }
+.links a { padding:11px 16px; border-radius:10px; border:1px solid var(--ui-line-light,#ffffff26); background:var(--ui-surface,#1c2539); color:var(--fg); font-weight:550 }
+.links a.fund { background:linear-gradient(112deg,var(--ui-primary,#95e4ff),var(--ui-primary-end,#aca2ff)); color:var(--ui-on-primary,#0c172e); border:none }
+.links a:hover { filter:brightness(1.1) }
+.allowance { display:flex; flex-direction:column }
+.plan-row { flex-wrap:wrap; margin:22px 0 4px; font-size:12px }
+.plan-row strong { color:var(--fg); font-size:17px }
+.plan-row select { max-width:100%; padding:6px; background:var(--tile); color:var(--fg); border-radius:7px }
+.meter { margin-top:15px; font-size:12px }
+.meter b { font-weight:550; color:var(--fg) }
+progress { display:block; appearance:none; width:100%; height:6px; margin-top:7px; border:0; border-radius:8px; overflow:hidden; background:var(--ui-line-light,#292f40); --fill:linear-gradient(90deg,#6ee1d4,#85baff) }
+progress.near { --fill:var(--ui-warning,#f6ae68) }
+progress::-webkit-progress-bar { background:var(--ui-line-light,#292f40) }
+progress::-webkit-progress-value { background:var(--fill); border-radius:8px }
+progress::-moz-progress-bar { background:var(--fill) }
+.placeholder { flex:1; min-height:130px; justify-content:center; gap:10px; flex-wrap:wrap }
+.transactions header { margin-bottom:18px }
+.transactions li { display:grid; align-items:center; grid-template-columns:38px 1.5fr 1fr .6fr 1fr minmax(80px,auto); gap:14px; border-top:1px solid var(--edge); padding:18px 0 }
+.transactions li:last-child { padding-bottom:0 }
+.transactions i { display:grid; place-items:center; height:38px; border-radius:11px; color:var(--ui-good,#70dcca); background:var(--ui-good-tint,#15302e) }
+.transactions i.subscription { color:var(--ui-violet,#bbabff); background:var(--ui-violet-tint,#29233f) }
+.transactions strong { color:var(--fg); font-weight:550; font-size:14px }
+.kind { min-width:0 }
+.kind small { display:block; margin-top:3px; overflow-wrap:anywhere; font-size:12px }
+.amount,.status { text-align:right }
+@media(max-width:1050px) {
+  .ledger-top { grid-template-columns:minmax(0,1fr) }
+  .ledger,.ledger-top { gap:14px }
+  .transactions li { grid-template-columns:38px 1fr auto auto; gap:6px 12px }
+  .transactions i { grid-row:1/3 }
+  .transactions time { grid-column:2; grid-row:2; font-size:12px }
+  .amount { grid-row:1; grid-column:4 }
+  .status { grid-row:2; grid-column:4 }
+  .method { grid-row:1; grid-column:3 }
 }
-
-.lingqu-billing__balance,
-.lingqu-billing__summary-card,
-.lingqu-billing__action-card,
-.lingqu-billing__panel {
-  border: 1px solid var(--billing-line);
-  background: rgba(255, 255, 255, 0.84);
-  box-shadow: var(--billing-shadow);
-}
-
-.lingqu-billing__balance {
-  min-height: 6.65rem;
-  display: grid;
-  align-content: center;
-  gap: 0.24rem;
-  border-radius: 18px;
-  background:
-    radial-gradient(circle at 92% 14%, rgba(245, 215, 101, 0.18), transparent 36%),
-    rgba(255, 255, 255, 0.88);
-  padding: 0.95rem;
-}
-
-.lingqu-billing__balance small,
-.lingqu-billing__summary-card small,
-.lingqu-billing__action-card small {
-  color: rgba(33, 31, 28, 0.52);
-  font-size: 0.73rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__balance strong {
-  color: var(--billing-ink);
-  font-family: theme('fontFamily.display');
-  font-size: clamp(1.85rem, 3.4vw, 2.65rem);
-  font-weight: 950;
-  line-height: 1;
-}
-
-.lingqu-billing__balance p {
-  color: rgba(33, 31, 28, 0.62);
-  font-size: 0.88rem;
-  font-weight: 820;
-}
-
-.lingqu-billing__warning {
-  color: #c35b76 !important;
-}
-
-.lingqu-billing__summary-card {
-  min-height: 6.65rem;
-  display: grid;
-  align-content: center;
-  gap: 0.34rem;
-  border-radius: 18px;
-  padding: 0.86rem;
-  transition: transform 160ms ease, box-shadow 160ms ease;
-}
-
-.lingqu-billing__summary-card:hover,
-.lingqu-billing__action-card:hover {
-  transform: translateY(-2px);
-  box-shadow: 0 14px 30px rgba(29, 42, 42, 0.1);
-}
-
-.lingqu-billing__summary-card strong {
-  color: var(--billing-ink);
-  font-size: 1.55rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__summary-icon,
-.lingqu-billing__action-icon {
-  display: grid;
-  place-items: center;
-  border: 1px solid rgba(33, 31, 28, 0.1);
-  color: var(--billing-ink);
-}
-
-.lingqu-billing__summary-icon {
-  width: 2.35rem;
-  height: 2.35rem;
-  border-radius: 14px;
-}
-
-.lingqu-billing__actions {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 0.68rem;
-}
-
-.lingqu-billing__action-card {
-  min-height: 6.05rem;
-  display: grid;
-  grid-template-columns: auto minmax(0, 1fr) auto;
-  align-items: start;
-  gap: 0.75rem;
-  border-radius: 18px;
-  color: var(--billing-ink);
-  padding: 0.78rem;
-  transition: transform 160ms ease, box-shadow 160ms ease;
-}
-
-.lingqu-billing__action-icon {
-  width: 2.3rem;
-  height: 2.3rem;
-  border-radius: 13px;
-}
-
-.lingqu-billing__action-card strong {
-  display: block;
-  margin-top: 0.18rem;
-  color: var(--billing-ink);
-  font-size: 1.08rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__action-card p {
-  margin-top: 0.18rem;
-  color: rgba(33, 31, 28, 0.58);
-  font-size: 0.84rem;
-  font-weight: 760;
-  line-height: 1.36;
-}
-
-.lingqu-billing__summary-icon--pink,
-.lingqu-billing__action-icon--pink {
-  background: #fff0f4;
-}
-
-.lingqu-billing__summary-icon--cyan,
-.lingqu-billing__action-icon--cyan {
-  background: #edfafa;
-}
-
-.lingqu-billing__summary-icon--yellow,
-.lingqu-billing__action-icon--yellow {
-  background: #fff7da;
-}
-
-.lingqu-billing__summary-icon--mint,
-.lingqu-billing__action-icon--mint {
-  background: #edf9f3;
-}
-
-.lingqu-billing__mini-grid {
-  display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.9rem;
-}
-
-.lingqu-billing__panel {
-  min-height: 14.4rem;
-  border-radius: 18px;
-  padding: 0.88rem;
-}
-
-.lingqu-billing__panel-head {
-  display: flex;
-  align-items: flex-start;
-  justify-content: space-between;
-  gap: 1rem;
-  margin-bottom: 0.85rem;
-}
-
-.lingqu-billing__panel-head h2 {
-  margin-top: 0.34rem;
-  color: var(--billing-ink);
-  font-family: theme('fontFamily.display');
-  font-size: 1.22rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__panel-head a {
-  flex: 0 0 auto;
-  border: 1px solid rgba(33, 31, 28, 0.1);
-  border-radius: 999px;
-  background: rgba(255, 255, 255, 0.88);
-  color: var(--billing-ink);
-  padding: 0.35rem 0.65rem;
-  font-size: 0.76rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__loading,
-.lingqu-billing__empty {
-  min-height: 7.8rem;
-  display: grid;
-  place-items: center;
-  gap: 0.55rem;
-  color: rgba(33, 31, 28, 0.54);
-  text-align: center;
-  font-size: 0.88rem;
-  font-weight: 830;
-}
-
-.lingqu-billing__empty p {
-  max-width: 23rem;
-}
-
-.lingqu-billing__subscription-list,
-.lingqu-billing__order-list {
-  display: grid;
-  gap: 0.65rem;
-}
-
-.lingqu-billing__subscription-list article,
-.lingqu-billing__order-list article {
-  display: grid;
-  align-items: center;
-  gap: 0.6rem;
-  border: 1px solid rgba(33, 31, 28, 0.08);
-  border-radius: 14px;
-  background: rgba(255, 255, 255, 0.76);
-  padding: 0.76rem;
-}
-
-.lingqu-billing__subscription-list article {
-  grid-template-columns: minmax(0, 1fr) auto;
-}
-
-.lingqu-billing__order-list article {
-  grid-template-columns: minmax(0, 1fr) auto auto;
-}
-
-.lingqu-billing__subscription-list strong,
-.lingqu-billing__order-list strong {
-  display: block;
-  overflow: hidden;
-  color: var(--billing-ink);
-  font-weight: 950;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.lingqu-billing__subscription-list small,
-.lingqu-billing__order-list small {
-  color: rgba(33, 31, 28, 0.5);
-  font-size: 0.74rem;
-  font-weight: 820;
-}
-
-.lingqu-billing__subscription-list span,
-.lingqu-billing__order-list span {
-  border-radius: 999px;
-  background: #fff7da;
-  color: var(--billing-ink);
-  padding: 0.24rem 0.55rem;
-  font-size: 0.72rem;
-  font-weight: 950;
-}
-
-.lingqu-billing__order-list b {
-  color: var(--billing-ink);
-  font-size: 0.9rem;
-  font-weight: 950;
-}
-
-@media (max-width: 1080px) {
-  .lingqu-billing__overview {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-
-  .lingqu-billing__balance {
-    grid-column: 1 / -1;
-  }
-
-  .lingqu-billing__actions {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
-  }
-}
-
-@media (max-width: 780px) {
-  .lingqu-billing__mini-grid {
-    grid-template-columns: 1fr;
-  }
-}
-
-@media (max-width: 560px) {
-  .lingqu-billing__overview,
-  .lingqu-billing__actions {
-    grid-template-columns: 1fr;
-  }
-
-  .lingqu-billing__action-card {
-    min-height: 0;
-  }
+@media(max-width:600px) {
+  .method,.kind small { display:none }
+  .transactions li { grid-template-columns:38px minmax(0,1fr) 0 auto; column-gap:9px }
+  .transactions time { grid-column:2/4 }
+  .funds > svg { opacity:.35 }
 }
 </style>

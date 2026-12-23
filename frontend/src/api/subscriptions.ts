@@ -39,11 +39,19 @@ export async function getActiveSubscriptions(): Promise<UserSubscription[]> {
   return response.data
 }
 
-/**
- * Get progress for all user's active subscriptions
- */
-export async function getSubscriptionsProgress(): Promise<SubscriptionProgress[]> {
-  const response = await apiClient.get<SubscriptionProgress[]>('/subscriptions/progress')
+// The list endpoint wraps each progress object with the subscription it belongs to.
+export interface SubscriptionProgressInfo {
+  subscription: UserSubscription
+  progress: {
+    id: number
+    expires_in_days: number
+    daily?: { resets_at: string } | null
+    weekly?: { resets_at: string } | null
+    monthly?: { resets_at: string } | null
+  }
+}
+export async function getSubscriptionsProgress(): Promise<SubscriptionProgressInfo[]> {
+  const response = await apiClient.get<SubscriptionProgressInfo[]>('/subscriptions/progress')
   return response.data
 }
 

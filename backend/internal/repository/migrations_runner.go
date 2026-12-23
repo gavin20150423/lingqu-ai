@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/migrations"
+	"github.com/lib/pq"
 )
 
 // schemaMigrationsTableDDL 定义迁移记录表的 DDL。
@@ -68,6 +69,12 @@ const usageLogsUpstreamRequestIDIndexMigration = "233_add_usage_log_upstream_req
 const usageLogsUpstreamRequestIDIndex = "idx_usage_logs_upstream_request_id"
 const usageLogsAPIKeyCostIndexMigration = "249_add_usage_logs_api_key_cost_index_notx.sql"
 const usageLogsAPIKeyCostIndex = "idx_usage_logs_api_key_created_cost"
+const videoHistoryIndexMigration = "256_video_jobs_user_history_notx.sql"
+const videoHistoryIndex = "idx_video_jobs_user_created_id"
+const videoStabilityIndexMigration = "259_video_jobs_stability_notx.sql"
+const videoStabilityIndex = "idx_video_jobs_account_finished_terminal"
+const mediaSpendIndexMigration = "266_media_spend_index_notx.sql"
+const mediaSpendIndex = "idx_usage_logs_user_positive_spend"
 
 type migrationChecksumCompatibilityRule struct {
 	fileChecksum       string
@@ -273,6 +280,12 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 					return fmt.Errorf("apply migration %s (non-tx statement %d): %w", name, i+1, err)
 				}
 			}
+			if name == mediaSpendIndexMigration {
+				// IF NOT EXISTS also succeeds for an invalid or unrelated object.
+				if err := checkMediaSpendIndex(ctx, lockConn, false); err != nil {
+					return fmt.Errorf("verify migration %s: %w", name, err)
+				}
+			}
 			if _, err := lockConn.ExecContext(ctx, "INSERT INTO schema_migrations (filename, checksum) VALUES ($1, $2)", name, checksum); err != nil {
 				return fmt.Errorf("record migration %s (non-tx): %w", name, err)
 			}
@@ -286,7 +299,7 @@ func applyMigrationsFS(ctx context.Context, db *sql.DB, fsys fs.FS) error {
 		}
 
 		// 执行迁移 SQL
-		if _, err := tx.ExecContext(ctx, content); err != nil {
+		if err := executeTransactionalMigration(ctx, tx, name, content); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("apply migration %s: %w", name, err)
 		}
@@ -335,9 +348,58 @@ func prepareNonTransactionalMigration(ctx context.Context, db migrationConnectio
 		return dropInvalidIndexIfPresent(ctx, db, usageLogsUpstreamRequestIDIndex)
 	case usageLogsAPIKeyCostIndexMigration:
 		return dropInvalidIndexIfPresent(ctx, db, usageLogsAPIKeyCostIndex)
+	case videoHistoryIndexMigration:
+		return dropInvalidIndexIfPresent(ctx, db, videoHistoryIndex)
+	case videoStabilityIndexMigration:
+		return dropInvalidIndexIfPresent(ctx, db, videoStabilityIndex)
+	case mediaSpendIndexMigration:
+		return checkMediaSpendIndex(ctx, db, true)
 	default:
 		return nil
 	}
+}
+
+// Rebuild only an interrupted copy of the exact index from 266. Resolve the
+// table as the migration does, then qualify DROP with its actual namespace.
+func checkMediaSpendIndex(ctx context.Context, db migrationConnection, beforeCreate bool) error {
+	var schema string
+	var matches, valid, ready, live, building bool
+	err := db.QueryRowContext(ctx, `
+		SELECT ns.nspname,
+		       COALESCE(idx.relkind = 'i' AND i.indrelid = tbl.oid
+		         AND split_part(pg_get_indexdef(i.indexrelid), ' WHERE ', 1) =
+		           format('CREATE INDEX %I ON %I.usage_logs USING btree (user_id) INCLUDE (actual_cost)', idx.relname, ns.nspname)
+		         AND pg_get_expr(i.indpred, i.indrelid) IN
+		           ('(actual_cost > (0)::numeric)', '(actual_cost > 0::numeric)', '(actual_cost > 0)'), false),
+		       COALESCE(i.indisvalid, false), COALESCE(i.indisready, false), COALESCE(i.indislive, false),
+		       EXISTS (SELECT 1 FROM pg_stat_progress_create_index p
+		               WHERE p.datid = (SELECT oid FROM pg_database WHERE datname = current_database())
+		                 AND p.relid = tbl.oid)
+		FROM pg_class tbl
+		JOIN pg_namespace ns ON ns.oid = tbl.relnamespace
+		JOIN pg_class idx ON idx.relnamespace = ns.oid AND idx.relname = $1
+		LEFT JOIN pg_index i ON i.indexrelid = idx.oid
+		WHERE tbl.oid = 'usage_logs'::regclass
+	`, mediaSpendIndex).Scan(&schema, &matches, &valid, &ready, &live, &building)
+	if beforeCreate && errors.Is(err, sql.ErrNoRows) {
+		return nil
+	}
+	if err != nil {
+		return fmt.Errorf("inspect index %s: %w", mediaSpendIndex, err)
+	}
+	if !matches {
+		return fmt.Errorf("conflicting object %s.%s: expected the usage_logs index from migration 266", schema, mediaSpendIndex)
+	}
+	if valid && ready && live {
+		return nil
+	}
+	if !beforeCreate || valid || !live || building {
+		return fmt.Errorf("index %s.%s is not ready for use or retry", schema, mediaSpendIndex)
+	}
+	if _, err := db.ExecContext(ctx, "DROP INDEX CONCURRENTLY IF EXISTS "+pq.QuoteIdentifier(schema)+"."+mediaSpendIndex); err != nil {
+		return fmt.Errorf("drop invalid index %s: %w", mediaSpendIndex, err)
+	}
+	return nil
 }
 
 // shouldRecordMigrationWithoutExecution handles a released orphan migration

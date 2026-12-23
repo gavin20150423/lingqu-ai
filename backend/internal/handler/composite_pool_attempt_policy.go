@@ -423,6 +423,8 @@ func adaptOpenAIForwardResultToForwardResult(src *service.OpenAIForwardResult) *
 
 // delegatedOpenAIUsage 是池委派结果入账所需的请求级信息（handler 在请求 ctx 内算定）。
 type delegatedOpenAIUsage struct {
+	Pilot              openAIPilotOutcome
+	PilotSessionKey    string
 	Result             *service.OpenAIForwardResult
 	APIKey             *service.APIKey
 	Account            *service.Account
@@ -471,10 +473,16 @@ func compositePoolDelegatedForwardErrorAlreadyCommunicated(c *gin.Context, deleg
 func (h *GatewayHandler) submitDelegatedOpenAIUsage(c *gin.Context, in delegatedOpenAIUsage) {
 	res := in.Result
 	if res == nil || in.APIKey == nil || in.Account == nil || h.openAIGatewayService == nil {
+		if in.Pilot.leaseID != "" && h.gatewayService != nil {
+			h.gatewayService.ReleaseSubPilotLease(c.Request.Context(), service.SubPilotFailureInput{RequestID: in.Pilot.requestID, LeaseID: in.Pilot.leaseID, Account: in.Account})
+		}
 		return
 	}
 	stampOpenAIRequestedReasoningEffort(res, c)
 	input := &service.OpenAIRecordUsageInput{
+		SubPilotLeaseID:    in.Pilot.leaseID,
+		SubPilotRequestID:  in.Pilot.requestID,
+		SubPilotSessionKey: in.PilotSessionKey,
 		Result:             res,
 		APIKey:             in.APIKey,
 		User:               in.APIKey.User,
@@ -507,5 +515,5 @@ func (h *GatewayHandler) submitDelegatedOpenAIUsage(c *gin.Context, in delegated
 		h.submitMandatoryUsageRecordTask(c.Request.Context(), task)
 		return
 	}
-	h.submitUsageRecordTask(c.Request.Context(), task)
+	h.submitUsageRecordTask(in.Pilot.usageContext(c.Request.Context(), h.gatewayService, in.Account), task)
 }

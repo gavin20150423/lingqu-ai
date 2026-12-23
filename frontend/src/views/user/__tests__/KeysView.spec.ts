@@ -6,6 +6,15 @@ import type { ApiKey } from '@/types'
 import { keysAPI } from '@/api'
 import KeysView from '../KeysView.vue'
 
+const { route, replace } = vi.hoisted(() => ({
+  route: { path:'/keys', query:{} as Record<string,string>, hash:'' }, replace:vi.fn()
+}))
+vi.mock('vue-router', async original => ({
+  ...await original<typeof import('vue-router')>(),
+  useRoute:()=>route,
+  useRouter:()=>({ replace })
+}))
+
 const {
   listKeys,
   updateKey,
@@ -384,6 +393,18 @@ describe('user KeysView column settings', () => {
     wrapper.unmount()
   })
 
+  it('consumes create once while preserving other query parameters', async () => {
+    route.query = {create:'1',group:'demo'}
+    const wrapper = await mountView()
+    try {
+      expect(wrapper.find('[data-tour="key-form-name"]').exists()).toBe(true)
+      expect(replace).toHaveBeenCalledWith({path:'/keys', query:{group:'demo'},hash:''})
+    } finally {
+      route.query = {}
+      wrapper.unmount()
+    }
+  })
+
   it('uses the default API key columns with low-frequency columns hidden', async () => {
     const wrapper = await mountView()
 
@@ -631,6 +652,20 @@ describe('user KeysView column settings', () => {
 
     beforeEach(() => {
       getAvailableGroups.mockResolvedValue(availableGroups)
+    })
+
+    it('preselects the authorized model center group after loading options without creating a key', async () => {
+      route.query = {create:'1', group:'5', source:'catalog'}
+      const wrapper = await mountView()
+      try {
+        expect(groupSelect(wrapper).props('modelValue')).toBe(5)
+        expect(optionIds(wrapper)).toContain(5)
+        expect(replace).toHaveBeenCalledWith({path:'/keys', query:{source:'catalog'}, hash:''})
+        expect(keysAPI.create).not.toHaveBeenCalled()
+      } finally {
+        route.query = {}
+        wrapper.unmount()
+      }
     })
 
     it('classifies all configured platforms and retains the complete table filter', async () => {

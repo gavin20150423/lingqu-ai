@@ -16,6 +16,7 @@ import (
 	"os"
 	"path"
 	"path/filepath"
+	"regexp"
 	"strings"
 	"time"
 
@@ -50,6 +51,7 @@ type FrontendServer struct {
 	cache       *HTMLCache
 	settings    PublicSettingsProvider
 	overrideDir string // local file override directory
+	releases    *frontendReleases
 }
 
 // NewFrontendServer creates a new frontend server with settings injection
@@ -81,6 +83,7 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 		cache:       cache,
 		settings:    settingsProvider,
 		overrideDir: filepath.Join("data", "public"),
+		releases:    newFrontendReleases(os.Getenv("GAVIN_FRONTEND_ROOT")),
 	}, nil
 }
 
@@ -88,6 +91,11 @@ func NewFrontendServer(settingsProvider PublicSettingsProvider) (*FrontendServer
 func (s *FrontendServer) InvalidateCache() {
 	if s != nil && s.cache != nil {
 		s.cache.Invalidate()
+		if s.releases != nil {
+			if active := s.releases.current.Load(); active != nil && active.server != nil {
+				active.server.cache.Invalidate()
+			}
+		}
 	}
 }
 
@@ -97,7 +105,7 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 		path := c.Request.URL.Path
 
 		// Skip API routes
-		if shouldBypassEmbeddedFrontend(path) {
+		if bypassFrontendRequest(c.Request) {
 			c.Next()
 			return
 		}
@@ -107,21 +115,38 @@ func (s *FrontendServer) Middleware() gin.HandlerFunc {
 			cleanPath = "index.html"
 		}
 
-		// /ai-creation is a host SPA route, while /ai-creation/ is the
-		// independently built workbench loaded by that route's iframe.
+		content := s
+		c.Header("X-Gavin-Frontend-ABI", "1")
+		c.Header("X-Gavin-Frontend", "embedded")
+		if s.releases != nil {
+			content = s.releases.selectServer(c, s)
+		}
+		// Let the SPA redirect bookmarked /ai-creation URLs to the new tools.
 		if cleanPath == "index.html" || cleanPath == "ai-creation" {
-			s.serveIndexHTML(c)
+			content.serveIndexHTML(c)
 			return
 		}
 
-		if staticPath, ok := s.resolveStaticPath(cleanPath); ok {
-			s.serveStaticPath(c, staticPath)
+		if staticPath, ok := content.resolveStaticPath(cleanPath); ok {
+			content.serveStaticPath(c, staticPath)
+			return
+		}
+		if s.releases != nil && historicalAsset.MatchString(cleanPath) && fs.ValidPath(cleanPath) {
+			// Lazy imports started from an older HTML page can outlive both
+			// the release and a rollback. Only immutable assets are shared.
+			if content != s && s.fileExists(cleanPath) {
+				s.serveStaticPath(c, cleanPath)
+				return
+			}
+			s.releases.serveHistory(c, cleanPath)
 			return
 		}
 
-		s.serveIndexHTML(c)
+		content.serveIndexHTML(c)
 	}
 }
+
+var historicalAsset = regexp.MustCompile(`^(?:[a-zA-Z0-9_-]+/)*assets/[A-Za-z0-9_./-]+-[a-zA-Z0-9_-]{8}\.[a-zA-Z0-9]+$`)
 
 func (s *FrontendServer) fileExists(path string) bool {
 	file, err := s.distFS.Open(path)
@@ -269,6 +294,7 @@ func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
 		// per-request nonce. Otherwise the browser would reuse HTML carrying a
 		// stale nonce that no longer matches the CSP header of this request.
 		if nonce == "" {
+			c.Header("ETag", cached.ETag)
 			if match := c.GetHeader("If-None-Match"); match == cached.ETag {
 				applyHTMLNoCacheHeaders(c.Writer.Header())
 				c.Status(http.StatusNotModified)
@@ -280,7 +306,6 @@ func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
 		// Replace nonce placeholder with actual nonce before serving
 		content := replaceNoncePlaceholder(cached.Content, nonce)
 
-		c.Header("ETag", cached.ETag)
 		applyHTMLNoCacheHeaders(c.Writer.Header())
 		c.Data(http.StatusOK, "text/html; charset=utf-8", content)
 		c.Abort()
@@ -316,7 +341,7 @@ func (s *FrontendServer) serveIndexHTML(c *gin.Context) {
 	content := replaceNoncePlaceholder(rendered, nonce)
 
 	cached = s.cache.Get()
-	if cached != nil {
+	if cached != nil && nonce == "" {
 		c.Header("ETag", cached.ETag)
 	}
 	applyHTMLNoCacheHeaders(c.Writer.Header())
@@ -434,7 +459,7 @@ func ServeEmbeddedFrontend() gin.HandlerFunc {
 	return func(c *gin.Context) {
 		path := c.Request.URL.Path
 
-		if shouldBypassEmbeddedFrontend(path) {
+		if bypassFrontendRequest(c.Request) {
 			c.Next()
 			return
 		}
@@ -544,6 +569,18 @@ func tryServeOverrideFile(c *gin.Context, overrideDir, cleanPath string) bool {
 	c.File(filePath)
 	c.Abort()
 	return true
+}
+
+// The studio shares the exact /videos path with the POST generation API.
+// Direct navigation and reloads must serve the SPA, including ?tab=edit.
+func bypassFrontendRequest(r *http.Request) bool {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		switch r.URL.Path {
+		case "/videos", "/videos/", "/videos/history/", "/images/":
+			return false
+		}
+	}
+	return shouldBypassEmbeddedFrontend(r.URL.Path)
 }
 
 func shouldBypassEmbeddedFrontend(path string) bool {

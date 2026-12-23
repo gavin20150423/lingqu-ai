@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { flushPromises, mount } from '@vue/test-utils'
+import { flushPromises, mount, RouterLinkStub } from '@vue/test-utils'
 
 import type { AdminUser } from '@/types'
 import UsersView from '../UsersView.vue'
@@ -11,6 +11,7 @@ const {
   showError,
   showSuccess,
   getAllGroups,
+  getAllIncludingInactive,
   getBatchUsersUsage,
   listEnabledDefinitions,
   getBatchUserAttributes
@@ -21,6 +22,7 @@ const {
   showError: vi.fn(),
   showSuccess: vi.fn(),
   getAllGroups: vi.fn(),
+  getAllIncludingInactive: vi.fn(),
   getBatchUsersUsage: vi.fn(),
   listEnabledDefinitions: vi.fn(),
   getBatchUserAttributes: vi.fn()
@@ -34,7 +36,7 @@ vi.mock('@/api/admin', () => ({
       delete: deleteUser
     },
     groups: {
-      getAll: getAllGroups
+      getAll: getAllGroups, getAllIncludingInactive,
     },
     dashboard: {
       getBatchUsersUsage
@@ -107,6 +109,9 @@ const DataTableStub = {
         <slot :name="'header-' + col.key" :column="col" />
       </template>
       <div v-for="row in data" :key="row.id">
+        <slot name="cell-media_tier" :value="row.media_tier" :row="row" />
+        <slot name="cell-lifetime_spend" :value="row.lifetime_spend" :row="row" />
+        <slot name="cell-exclusive_groups" :value="row.exclusive_groups" :row="row" />
         <slot name="cell-last_used_at" :value="row.last_used_at" :row="row" />
         <div :data-test="'actions-' + row.id"><slot name="cell-actions" :row="row" /></div>
       </div>
@@ -133,6 +138,7 @@ const BulkEditUserModalStub = {
 const mountBulkDeleteView = () => mount(UsersView, {
   global: {
     stubs: {
+      RouterLink: RouterLinkStub,
       AppLayout: { template: '<div><slot /></div>' },
       TablePageLayout: {
         template: '<div><slot name="filters" /><slot name="table" /><slot name="pagination" /></div>'
@@ -188,6 +194,7 @@ describe('admin UsersView', () => {
     showError.mockReset()
     showSuccess.mockReset()
     getAllGroups.mockReset()
+    getAllIncludingInactive.mockReset().mockResolvedValue([])
     getBatchUsersUsage.mockReset()
     listEnabledDefinitions.mockReset()
     getBatchUserAttributes.mockReset()
@@ -207,6 +214,112 @@ describe('admin UsersView', () => {
 
   afterEach(() => {
     vi.useRealTimers()
+  })
+
+  it('shows role and status by default and restarts filtered queries from page one', async () => {
+    listUsers.mockResolvedValue({
+      items: [createAdminUser()], total: 36, page: 1, page_size: 20, pages: 2
+    })
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    const selects = wrapper.findAllComponents({ name: 'Select' })
+    expect(selects).toHaveLength(4)
+    await wrapper.get('[data-test="next-page"]').trigger('click')
+    await flushPromises()
+    expect(listUsers.mock.calls.at(-1)?.[0]).toBe(2)
+    selects[0]!.vm.$emit('update:modelValue', 'admin')
+    selects[0]!.vm.$emit('change', 'admin')
+    await flushPromises()
+    expect(listUsers.mock.calls.at(-1)?.[0]).toBe(1)
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({ role: 'admin' })
+    const search = wrapper.get('input[type="search"]')
+    await search.setValue('example')
+    await search.trigger('keydown.enter')
+    await flushPromises()
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({ role: 'admin', search: 'example' })
+    await wrapper.get('[data-test="reset-user-filters"]').trigger('click')
+    await flushPromises()
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({ role: '', status: '', search: undefined })
+    expect(wrapper.find('[data-test="reset-user-filters"]').exists()).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('preserves hidden filters and clears all values without removing visible filter controls', async () => {
+    localStorage.setItem('user-visible-filters', JSON.stringify(['group', 'attr_9']))
+    localStorage.setItem('user-filter-values', JSON.stringify({ group: 'vip', attributes: { 9: 'abc' } }))
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(wrapper.findAll('.user-quick-select')).toHaveLength(2)
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({ group_name: 'vip', attributes: { 9: 'abc' } })
+    await wrapper.get('[data-test="reset-user-filters"]').trigger('click')
+    await flushPromises()
+    expect(listUsers.mock.calls.at(-1)?.[2]).toMatchObject({ group_name: undefined, attributes: undefined })
+    expect(localStorage.getItem('user-visible-filters')).toBe(JSON.stringify(['group', 'attr_9', 'mediaTier', 'exclusiveGroup']))
+    expect(wrapper.findAll('.user-extra-filters > div')).toHaveLength(2)
+    wrapper.unmount()
+  })
+
+  it('clears selected users without deleting them or changing list filters', async () => {
+    localStorage.setItem('user-visible-filters', '[]')
+    const wrapper = mountBulkDeleteView()
+    await flushPromises()
+    expect(wrapper.findAll('.user-quick-select')).toHaveLength(0)
+    await wrapper.get('[data-test="select-42"]').trigger('click')
+    await wrapper.get('[data-test="clear-user-selection"]').trigger('click')
+    expect(wrapper.get('[data-test="selected-keys"]').text()).toBe('')
+    expect(wrapper.find('[data-test="bulk-delete-users"]').exists()).toBe(false)
+    expect(listUsers).toHaveBeenCalledTimes(1)
+    expect(deleteUser).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('shows tier, total spend and the actual grants with a direct link to membership settings', async () => {
+    listUsers.mockResolvedValue({
+      items: [
+        createAdminUser({media_tier:'svip',lifetime_spend:1284.12,exclusive_groups:[{id:5,name:'广告创作'},{id:9,name:'设计组'}]}),
+        createAdminUser({id:43,media_tier:'normal',lifetime_spend:0,exclusive_groups:[]}),
+      ],
+      total:2, page:1, page_size:20, pages:1,
+    })
+    const wrapper=mountBulkDeleteView()
+    await flushPromises()
+    expect(wrapper.get('[data-test="columns"]').text()).toContain('media_tier,lifetime_spend,exclusive_groups')
+    expect(wrapper.get('.tier-link').text()).toBe('SVIP')
+    expect(wrapper.getComponent(RouterLinkStub).props('to')).toEqual({path:'/admin/media-library',query:{user_id:42}})
+    expect(wrapper.findAll('.lifetime-spend').map(item=>item.text())).toEqual(['$1,284.12','$0.00'])
+    expect(wrapper.get('.exclusive-list summary').text()).toBe('广告创作+1')
+    expect(wrapper.get('.exclusive-list ul').text()).toContain('设计组')
+    expect(wrapper.get('.access-muted').text()).toBe('admin.users.exclusiveAccessNone')
+    wrapper.unmount()
+  })
+
+  it('filters by tier and exclusive grants, including inactive groups, without changing API key filters',async()=>{
+    getAllIncludingInactive.mockResolvedValue([
+      {id:5,name:'私有分组',is_exclusive:true,status:'active'},
+      {id:8,name:'已停分组',is_exclusive:true,status:'inactive'},
+      {id:9,name:'公共分组',is_exclusive:false,status:'active'},
+    ])
+    const wrapper=mountBulkDeleteView()
+    await flushPromises()
+    const [, , tier, group] = wrapper.findAllComponents({ name:'Select' })
+    expect(group.props('options').map((item:{value:unknown})=>item.value)).toEqual(['','any','none',5,8])
+    tier.vm.$emit('update:modelValue','vip')
+    tier.vm.$emit('change','vip')
+    await flushPromises()
+    for (const value of ['any','none',8]) {
+      group.vm.$emit('update:modelValue',value)
+      group.vm.$emit('change',value)
+      await flushPromises()
+      expect(listUsers.mock.lastCall?.[2]).toMatchObject({media_tier:'vip',exclusive_group:value,api_key_group_id:undefined})
+    }
+    wrapper.unmount()
+    const reloaded=mountBulkDeleteView()
+    await flushPromises()
+    expect(listUsers.mock.lastCall?.[2]).toMatchObject({media_tier:'vip',exclusive_group:8})
+    await reloaded.get('[data-test="reset-user-filters"]').trigger('click')
+    await flushPromises()
+    expect(listUsers.mock.lastCall?.[2]).toMatchObject({media_tier:undefined,exclusive_group:undefined})
+    reloaded.unmount()
   })
 
   it('cancels bulk deletion without deleting or clearing selected users', async () => {
@@ -364,6 +477,7 @@ describe('admin UsersView', () => {
           EmptyState: true,
           GroupBadge: true,
           Select: true,
+          RouterLink: RouterLinkStub,
           UserAttributesConfigModal: true,
           UserConcurrencyCell: true,
           UserCreateModal: true,
@@ -450,6 +564,7 @@ describe('admin UsersView', () => {
           EmptyState: true,
           GroupBadge: true,
           Select: true,
+          RouterLink: RouterLinkStub,
           UserAttributesConfigModal: true,
           UserConcurrencyCell: true,
           UserCreateModal: true,
@@ -559,6 +674,7 @@ describe('admin UsersView', () => {
           EmptyState: true,
           GroupBadge: true,
           Select: true,
+          RouterLink: RouterLinkStub,
           UserAttributesConfigModal: true,
           UserConcurrencyCell: true,
           UserCreateModal: true,

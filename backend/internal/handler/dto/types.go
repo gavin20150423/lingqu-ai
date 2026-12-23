@@ -781,13 +781,13 @@ type UserSubscription struct {
 	WeeklyWindowStart  *time.Time `json:"weekly_window_start"`
 	MonthlyWindowStart *time.Time `json:"monthly_window_start"`
 
-	DailyUsageUSD   float64                `json:"daily_usage_usd"`
-	WeeklyUsageUSD  float64                `json:"weekly_usage_usd"`
-	MonthlyUsageUSD float64                `json:"monthly_usage_usd"`
-	DailyLimitUSD   *float64               `json:"daily_limit_usd,omitempty"`
-	WeeklyLimitUSD  *float64               `json:"weekly_limit_usd,omitempty"`
-	MonthlyLimitUSD *float64               `json:"monthly_limit_usd,omitempty"`
-	Entitlements    map[string]interface{} `json:"entitlements,omitempty"`
+	DailyUsageUSD   float64        `json:"daily_usage_usd"`
+	WeeklyUsageUSD  float64        `json:"weekly_usage_usd"`
+	MonthlyUsageUSD float64        `json:"monthly_usage_usd"`
+	DailyLimitUSD   *float64       `json:"daily_limit_usd,omitempty"`
+	WeeklyLimitUSD  *float64       `json:"weekly_limit_usd,omitempty"`
+	MonthlyLimitUSD *float64       `json:"monthly_limit_usd,omitempty"`
+	Entitlements    map[string]any `json:"entitlements,omitempty"`
 
 	CreatedAt time.Time  `json:"created_at"`
 	UpdatedAt time.Time  `json:"updated_at"`

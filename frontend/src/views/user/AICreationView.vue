@@ -8,12 +8,9 @@
       </div>
       <div v-else-if="!hasCreationKey" class="ai-creation-state ai-creation-state--empty">
         <Icon name="key" size="xl" />
-        <strong>{{ emptyStateTitle }}</strong>
-        <span>{{ emptyStateDescription }}</span>
-        <router-link to="/keys?create=1" class="ai-creation-link">
-          <Icon name="plus" size="sm" />
-          创建 Key
-        </router-link>
+        <strong>创作渠道暂不可用</strong>
+        <span>{{ problem || '请检查当前分组是否支持此功能。' }}</span>
+        <button type="button" class="ai-creation-link" @click="launch">重新连接</button>
       </div>
       <iframe
         v-else
@@ -30,7 +27,10 @@
 <script setup lang="ts">
 import { computed, onMounted, ref } from 'vue'
 import { useRoute } from 'vue-router'
-import { keysAPI } from '@/api'
+import { workspaceKeys, supports } from '@/api/workspaceKeys'
+import { displayWorkspaceName } from '@/components/studio/preview'
+import { isChatModel } from '@/components/studio/chat/catalog'
+import { useAuthStore } from '@/stores'
 import type { ApiKey } from '@/types'
 import Icon from '@/components/icons/Icon.vue'
 import UserWorkspaceLayout from '@/components/layout/UserWorkspaceLayout.vue'
@@ -44,6 +44,8 @@ const BRIDGE_STORAGE_KEY = 'lingqu:ai-creation:bridge'
 const ENTRY_PATH = import.meta.env.DEV ? '/ai-creation/index.html' : '/ai-creation/'
 
 const route = useRoute()
+const auth = useAuthStore()
+const problem = ref('')
 const keys = ref<ApiKey[]>([])
 const loading = ref(true)
 const frameSrc = ref('')
@@ -65,7 +67,7 @@ const imageKeys = computed(() => {
 })
 
 const textGroupKeys = computed(() => {
-  return getTextCreationGroupKeys(keys.value)
+  return getTextCreationGroupKeys(keys.value.filter(key => supports(key, 'chat')))
 })
 
 const imageKey = computed(() => {
@@ -88,14 +90,12 @@ const requiredKey = computed(() => {
   return imageKey.value || textCreationGroups.value[0]?.key || null
 })
 const hasCreationKey = computed(() => Boolean(requiredKey.value))
-const emptyStateTitle = computed(() => creationSection.value === 'video' ? '还没有可用的视频创作 Key' : creationSection.value === 'image' ? '还没有可用的生图 Key' : '还没有可用的创作 Key')
-const emptyStateDescription = computed(() => creationSection.value === 'video' ? '先创建一个视频渠道 Key，再回来使用视频创作。' : creationSection.value === 'image' ? '先创建一个 OpenAI 分组且开启生图权限的 Key，再回来使用生图工作台。' : '先创建一个可用的 OpenAI 文本或生图 Key，再回来使用无限画布。')
 
 function textGroupDisplayName(key: ApiKey) {
-  const name = key.group?.name || key.name
+  const name = displayWorkspaceName(key.group?.name || key.name)
   const duplicateName = textGroupKeys.value.some((candidate) => (
     candidate.group?.id !== key.group?.id &&
-    (candidate.group?.name || candidate.name) === name
+    displayWorkspaceName(candidate.group?.name || candidate.name) === name
   ))
   return duplicateName ? `${name} (#${key.group?.id})` : name
 }
@@ -111,7 +111,7 @@ async function loadTextCreationGroups() {
         },
       })
       if (!response.ok) return null
-      const models = getOpenAIModelIds(await response.json())
+      const models = getOpenAIModelIds(await response.json()).filter(isChatModel)
       return models.length ? { key, models } : null
     } catch {
       return null
@@ -126,44 +126,44 @@ function writeBridge() {
   const textGroup = textCreationGroups.value[0] || null
   const text = textGroup?.key || null
   const video = videoKey.value
-  const creationTheme = window.localStorage.getItem('theme') === 'dark' ? 'dark' : 'light'
+  const creationTheme = document.documentElement.classList.contains('dark') ? 'dark' : 'light'
   const payload = JSON.stringify({
     apiUrl: image || text ? `${window.location.origin}/v1` : undefined,
     videoApiUrl: video ? `${window.location.origin}/api/v1/video` : undefined,
     imageKeyId: image?.id,
     imageApiKey: image?.key || '',
-    imageKeyName: image?.name || '',
-    imageGroupName: image?.group?.name || '',
+    imageKeyName: displayWorkspaceName(image?.name || ''),
+    imageGroupName: displayWorkspaceName(image?.group?.name || ''),
     imageKeys: imageKeys.value.map((key) => ({
       id: key.id,
       apiKey: key.key,
-      keyName: key.name,
-      groupName: key.group?.name || key.name,
+      keyName: displayWorkspaceName(key.name),
+      groupName: displayWorkspaceName(key.group?.name || key.name),
       model: 'gpt-image-2',
     })),
     textKeyId: text?.id,
     textApiKey: text?.key || '',
-    textKeyName: text?.name || '',
-    textGroupName: text?.group?.name || '',
+    textKeyName: displayWorkspaceName(text?.name || ''),
+    textGroupName: displayWorkspaceName(text?.group?.name || ''),
     textKeys: textCreationGroups.value.map(({ key, models }) => ({
       id: key.group?.id || key.id,
       keyId: key.id,
       apiKey: key.key,
-      keyName: key.name,
+      keyName: displayWorkspaceName(key.name),
       groupName: textGroupDisplayName(key),
       models,
     })),
     keyId: image?.id || text?.id || video?.id,
     apiKey: image?.key || text?.key || video?.key || '',
-    keyName: image?.name || text?.name || video?.name || '',
-    groupName: image?.group?.name || text?.group?.name || '',
+    keyName: displayWorkspaceName(image?.name || text?.name || video?.name || ''),
+    groupName: displayWorkspaceName(image?.group?.name || text?.group?.name || ''),
     videoKeyId: video?.id,
     videoApiKey: video?.key || '',
     videoKeyName: video?.name || '',
     videoGroupName: video?.group?.name || '',
     model: 'gpt-image-2',
     userEmail: '',
-    userTheme: window.localStorage.getItem('user-workspace-theme') || 'business',
+    userTheme: 'business',
     theme: creationTheme,
     launchedAt: Date.now(),
   })
@@ -176,19 +176,21 @@ function writeBridge() {
 }
 
 async function launch() {
+  const owner = auth.user?.id
+  loading.value = true
+  problem.value = ''
   try {
-    const allKeys = await keysAPI.listAll(100, {
-      status: 'active',
-      sort_by: 'created_at',
-      sort_order: 'desc',
-    })
-    keys.value = allKeys
+    if (!owner) return
+    const sectionName = requestedSection()
+    keys.value = await workspaceKeys(owner, sectionName === 'video' || sectionName === 'image' ? sectionName : 'canvas', () => auth.user?.id)
     await loadTextCreationGroups()
-    if (!hasCreationKey.value) return
+    if (auth.user?.id !== owner || !hasCreationKey.value) return
     writeBridge()
     const section = requestedSection()
     frameSrc.value = `${ENTRY_PATH}?lingqu=${Date.now()}${section ? `#/${section}` : ''}`
     frameKey.value += 1
+  } catch (error) {
+    problem.value = error instanceof Error ? error.message : '无法读取创作渠道，请稍后重试。'
   } finally {
     loading.value = false
   }

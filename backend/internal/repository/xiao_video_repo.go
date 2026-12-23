@@ -91,7 +91,7 @@ func (r *videoRepository) ReserveJob(ctx context.Context, p service.VideoJobRese
 	if idempotency == nil {
 		return nil, false, errors.New("video job reservation conflict")
 	}
-	job, err := r.getJobByIdempotency(ctx, p.Owner.APIKeyID, p.IdempotencyKey)
+	job, err := r.GetJobByIdempotency(ctx, p.Owner.APIKeyID, p.IdempotencyKey)
 	return job, false, err
 }
 
@@ -462,7 +462,7 @@ func scanVideoJobs(rows *sql.Rows) ([]*service.VideoJob, error) {
 func (r *videoRepository) getJobByID(ctx context.Context, jobID string) (*service.VideoJob, error) {
 	return scanVideoJob(r.db.QueryRowContext(ctx, videoJobSelect+` WHERE job_id=$1`, jobID))
 }
-func (r *videoRepository) getJobByIdempotency(ctx context.Context, apiKeyID int64, key string) (*service.VideoJob, error) {
+func (r *videoRepository) GetJobByIdempotency(ctx context.Context, apiKeyID int64, key string) (*service.VideoJob, error) {
 	return scanVideoJob(r.db.QueryRowContext(ctx, videoJobSelect+` WHERE api_key_id=$1 AND idempotency_key=$2`, apiKeyID, key))
 }
 

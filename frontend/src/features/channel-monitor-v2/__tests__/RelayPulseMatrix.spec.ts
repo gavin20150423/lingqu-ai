@@ -114,7 +114,9 @@ describe('RelayPulseMatrix', () => {
     const cells = wrapper.findAll('.pulse-cell')
     expect(cells).toHaveLength(3)
     // Hover tooltip content (privacy-safe: no absolute request/error counts)
-    const tip = cells[0].text()
+    expect(document.querySelector('.pulse-tooltip')).toBeNull()
+    await cells[0].trigger('mouseenter')
+    const tip = document.querySelector('.pulse-tooltip')?.textContent
     expect(tip).toContain('成功率')
     expect(tip).toContain('90.0%')
     expect(tip).toContain('首 Token')
@@ -124,6 +126,11 @@ describe('RelayPulseMatrix', () => {
     expect(tip).not.toContain('请求数')
     expect(tip).not.toContain('用户错误')
     expect(tip).not.toContain('上游受影响')
+    await cells[0].trigger('mouseleave')
+    expect(document.querySelector('.pulse-tooltip')).toBeNull()
+    await cells[1].trigger('focus')
+    expect(document.querySelector('.pulse-tooltip')).not.toBeNull()
+    await cells[1].trigger('blur')
     // Summary columns: success · ttft · tokens/s · cache
     const header = wrapper.find('.matrix-header').text()
     expect(header).toContain('成功率')
@@ -172,5 +179,9 @@ describe('RelayPulseMatrix axis range', () => {
     })
     // 5 minutes @ 60s buckets → 5 cells spanning the selected range
     expect(wrapper.findAll('.pulse-cell')).toHaveLength(5)
+    const target = wrapper.get('.pulse-track').element
+    const wheel = (altKey: boolean) => new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: -80, altKey })
+    expect(target.dispatchEvent(wheel(false))).toBe(true)
+    expect(target.dispatchEvent(wheel(true))).toBe(false)
   })
 })

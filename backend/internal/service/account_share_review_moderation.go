@@ -13,6 +13,7 @@ import (
 	"unicode/utf8"
 
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 )
 
 type accountShareCommentReviewConfig struct {
@@ -94,6 +95,10 @@ func (s *AccountShareModeService) runReviewModerationWorker() {
 }
 
 func (s *AccountShareModeService) processReviewModerationOnce() {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	if s == nil || s.repo == nil || s.reviewSettingRepo == nil {
 		return
 	}

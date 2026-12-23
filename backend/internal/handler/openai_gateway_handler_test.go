@@ -2213,7 +2213,18 @@ func (s *openAIWSUsageHandlerChannelRepoStub) Update(ctx context.Context, channe
 	defer s.mu.Unlock()
 	for i := range s.channels {
 		if s.channels[i].ID == channel.ID {
-			s.channels[i] = *channel.Clone()
+			// Match channelRepository.Update when a PUT only changes mappings.
+			updated := channel.Clone()
+			if channel.GroupIDs == nil {
+				updated.GroupIDs = s.channels[i].GroupIDs
+			}
+			if channel.ModelPricing == nil {
+				updated.ModelPricing = s.channels[i].ModelPricing
+			}
+			if channel.AccountStatsPricingRules == nil {
+				updated.AccountStatsPricingRules = s.channels[i].AccountStatsPricingRules
+			}
+			s.channels[i] = *updated
 			return nil
 		}
 	}

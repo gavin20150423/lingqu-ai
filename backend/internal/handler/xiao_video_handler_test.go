@@ -97,7 +97,7 @@ func TestVideoErrorExplainsForbiddenUpstreamModel(t *testing.T) {
 	})
 	require.Equal(t, http.StatusServiceUnavailable, recorder.Code)
 	require.Contains(t, recorder.Body.String(), "VIDEO_UPSTREAM_FORBIDDEN")
-	require.Contains(t, recorder.Body.String(), "model or API key permission")
+	require.Contains(t, recorder.Body.String(), "this model is unavailable for the selected API key")
 }
 
 func TestVideoErrorPreservesDocumentedCodeWithoutLeakingMessage(t *testing.T) {

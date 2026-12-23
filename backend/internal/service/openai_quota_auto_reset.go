@@ -16,6 +16,7 @@ import (
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/google/uuid"
 )
 
@@ -184,12 +185,18 @@ func (s *OpenAIQuotaAutoResetService) runWorker() {
 		case <-s.ctx.Done():
 			return
 		case accountID := <-s.queue:
+			// The periodic scan reconciles deferred notifications on the owner.
+			if !release.ProcessTasks.Begin() {
+				s.pending.Delete(accountID)
+				continue
+			}
 			ctx, cancel := context.WithTimeout(s.ctx, 50*time.Second)
 			if err := s.evaluateAccount(ctx, accountID); err != nil && !errors.Is(err, context.Canceled) {
 				slog.Warn("openai_auto_reset_evaluate_failed", "account_id", accountID, "error_code", infraerrors.Reason(err))
 			}
 			cancel()
 			s.pending.Delete(accountID)
+			release.ProcessTasks.Done()
 		}
 	}
 }
@@ -217,6 +224,10 @@ func (s *OpenAIQuotaAutoResetService) runScanner() {
 }
 
 func (s *OpenAIQuotaAutoResetService) scanEnabledAccounts(ctx context.Context) {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	release, scan := s.tryAcquireScanLock(ctx)
 	if !scan {
 		return

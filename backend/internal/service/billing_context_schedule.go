@@ -3,6 +3,7 @@ package service
 import (
 	"context"
 	"errors"
+	"fmt"
 	"math"
 	"sort"
 	"strconv"
@@ -74,7 +75,7 @@ const contextProbeDelta = 1000
 // ResolveContextPricingSchedule 解析分组+模型的上下文阶梯单价表。
 //
 // 解析链与扣费完全一致：Resolver.Resolve（分组卡 → 渠道 → 目录 → 策略）给出定价，
-// CalculateTokenCostForRequest 给出路径（分组/渠道定价 → 内置目录）。
+// CalculateTokenCostForRequest 按网关相同的计费策略计算各档价格。
 // 断点只取自计费自身的规则输入（渠道区间边界、目录阶梯阈值），
 // 每一段的单价由真实计费函数在该段内两点探针的差商得到，因此倍率、策略等
 // 规则变更无需同步到这里；相邻同价段会合并。
@@ -112,6 +113,17 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 		Resolver:       resolver,
 		Resolved:       resolved,
 	}
+	timePricing := resolvedTimePricingSchedule(resolved)
+	if resolved.Source == PricingSourceLiteLLM && isDeepSeekModel(in.Model) {
+		timePricing = deepseekDefaultTimePricing(resolved.BasePricing)
+		if timePricing != nil {
+			// 用固定的周日低谷探测标准价，避免高峰时读取已翻倍的价再展示高峰倍率。
+			req.PricingAt = time.Date(2026, time.January, 4, 0, 0, 0, 0, deepseekPricingLocation)
+		} else {
+			// 只有部分字段随高峰变化时，整张价表使用同一时刻的实收价。
+			req.PricingAt = timezone.Now()
+		}
+	}
 	probe := func(tokens UsageTokens) (*CostBreakdown, error) {
 		r := req
 		r.Tokens = tokens
@@ -132,7 +144,27 @@ func (s *BillingService) ResolveContextPricingSchedule(ctx context.Context, reso
 	tiers = mergeEqualContextTiers(tiers)
 	applyContextTierLabels(tiers, plan)
 
-	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: resolvedTimePricingSchedule(resolved)}, nil
+	return &ContextPricingSchedule{Basis: ContextPricingBasisWholeRequest, Tiers: tiers, TimePricing: timePricing}, nil
+}
+
+// deepseekDefaultTimePricing 仅在所有计价项均随高峰变化时展示整单倍率。
+// override_file 显式单价、缓存写入和独立图片价不参与默认峰谷调整。
+func deepseekDefaultTimePricing(p *ModelPricing) *TimePricingSchedule {
+	if p == nil || p.priceOverrides != (tokenPriceOverrides{}) ||
+		p.CacheCreationPricePerToken > 0 || p.CacheCreation5mPrice > 0 || p.CacheCreation1hPrice > 0 ||
+		(p.CacheCreation12hPricePerToken != nil && *p.CacheCreation12hPricePerToken > 0) ||
+		p.ImageInputPricePerToken > 0 || p.ImageOutputPricePerToken > 0 || p.ImageCacheReadPricePerToken > 0 {
+		return nil
+	}
+	out := &TimePricingSchedule{Timezone: deepseekPricingLocation.String(), WeekdaysOnly: true}
+	for _, period := range deepseekPeakHours {
+		out.Periods = append(out.Periods, TimePricingPeriod{
+			StartTime:  fmt.Sprintf("%02d:00", period.start),
+			EndTime:    fmt.Sprintf("%02d:00", period.end),
+			Multiplier: deepseekPeakMultiplier,
+		})
+	}
+	return out
 }
 
 // resolvedTimePricingSchedule 列出计费会生效的分时倍率时段。
@@ -158,10 +190,10 @@ func resolvedTimePricingSchedule(resolved *ResolvedPricing) *TimePricingSchedule
 		if err != nil {
 			continue
 		}
-		// 时段按每日循环，取该时段开始后 1 秒作为探针时刻。
+		// 时段左闭右开，直接探测起点，避免 1 秒窗口误读为下一时段的倍率。
 		// 锚点日必须是工作日（2026-01-05 为周一）：weekdays_only 配置在周末恒为 1，
 		// 锚点落在周末会把时段整组剔除。
-		at := time.Date(2026, time.January, 5, 0, 0, start+1, 0, location)
+		at := time.Date(2026, time.January, 5, 0, 0, start, 0, location)
 		multiplier := resolvedChannelTimeMultiplier(resolved, at)
 		if multiplier == 1 {
 			continue

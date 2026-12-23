@@ -2,6 +2,8 @@ package handler
 
 import (
 	"context"
+	"fmt"
+	"io"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -19,6 +21,14 @@ import (
 )
 
 func TestOpenAIResponsesWebSocket_FirstFrameStickyMissFailsLoudlyWithPreviousResponseNotFound(t *testing.T) {
+	runOpenAIPreviousResponseMiss(t, false)
+}
+
+func TestOpenAIPilotWebSocketUnknownOwner(t *testing.T) {
+	runOpenAIPreviousResponseMiss(t, true)
+}
+
+func runOpenAIPreviousResponseMiss(t *testing.T, pilot bool) {
 	gin.SetMode(gin.TestMode)
 
 	var upstreamHits atomic.Int32
@@ -63,6 +73,9 @@ func TestOpenAIResponsesWebSocket_FirstFrameStickyMissFailsLoudlyWithPreviousRes
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
 	cfg.Gateway.MaxAccountSwitches = 2
+	if pilot {
+		installWSOwnerDispatch(t, cfg, 9911)
+	}
 
 	accountRepo := &openAIWSFailoverHandlerAccountRepoStub{accounts: accounts}
 	rateLimitSvc := service.NewRateLimitService(accountRepo, nil, cfg, nil, nil)
@@ -162,6 +175,41 @@ func TestOpenAIResponsesWebSocket_FirstFrameStickyMissFailsLoudlyWithPreviousRes
 }
 
 func TestOpenAIResponsesWebSocket_FirstFrameStickyHitContinuesWithPreviousResponseID(t *testing.T) {
+	runOpenAIPreviousResponseHit(t, false)
+}
+
+func TestOpenAIPilotWebSocketPinnedReconnect(t *testing.T) {
+	runOpenAIPreviousResponseHit(t, true)
+}
+
+func installWSOwnerDispatch(t *testing.T, cfg *config.Config, accountID int64) *atomic.Int32 {
+	t.Helper()
+	var calls atomic.Int32
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/v1/dispatch/runtime-config":
+			_, _ = fmt.Fprint(w, `{"dispatchEnabled":true,"dispatchSelectTimeoutMs":1000}`)
+		case "/v1/dispatch/select":
+			index := calls.Add(1)
+			body, _ := io.ReadAll(r.Body)
+			if accountID == 9911 {
+				t.Error("missing owner should not allocate a Pilot lease")
+			}
+			if index == 2 && (gjson.GetBytes(body, "forced_account_id").Int() != accountID || gjson.GetBytes(body, "forced_fallback").String() != "reject") {
+				t.Error("continuation lease did not require its original owner")
+			}
+			_, _ = fmt.Fprintf(w, `{"decision":"selected","account":{"id":"%d"},"lease":{"id":"lease-%d"}}`, accountID, index)
+		default:
+			w.WriteHeader(http.StatusNoContent)
+		}
+	}))
+	t.Cleanup(srv.Close)
+	cfg.Gateway.SubPilot = config.SubPilotConfig{Enabled: true, BaseURL: srv.URL, TimeoutMS: 1000}
+	return &calls
+}
+
+func runOpenAIPreviousResponseHit(t *testing.T, pilot bool) {
 	gin.SetMode(gin.TestMode)
 
 	receivedCh := make(chan []byte, 4)
@@ -226,6 +274,10 @@ func TestOpenAIResponsesWebSocket_FirstFrameStickyHitContinuesWithPreviousRespon
 	cfg.Gateway.OpenAIWS.ReadTimeoutSeconds = 3
 	cfg.Gateway.OpenAIWS.WriteTimeoutSeconds = 3
 	cfg.Gateway.MaxAccountSwitches = 2
+	var selected *atomic.Int32
+	if pilot {
+		selected = installWSOwnerDispatch(t, cfg, 9912)
+	}
 
 	accountRepo := &openAIWSFailoverHandlerAccountRepoStub{accounts: accounts}
 	rateLimitSvc := service.NewRateLimitService(accountRepo, nil, cfg, nil, nil)
@@ -320,6 +372,9 @@ func TestOpenAIResponsesWebSocket_FirstFrameStickyHitContinuesWithPreviousRespon
 	<-receivedCh
 	secondUpstreamPayload := <-receivedCh
 	require.Equal(t, "resp_ws_sticky_turn_1", gjson.GetBytes(secondUpstreamPayload, "previous_response_id").String())
+	if pilot {
+		require.Equal(t, int32(2), selected.Load())
+	}
 }
 
 func TestOpenAIResponsesWebSocket_GrokFirstFramePreviousResponseIDNotRejectedByOpenAIStickyCheck(t *testing.T) {

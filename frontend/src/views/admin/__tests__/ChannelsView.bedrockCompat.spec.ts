@@ -145,11 +145,15 @@ describe('ChannelsView Bedrock compatibility', () => {
     await wrapper.get('#channel-form').trigger('submit')
     await flushPromises()
     expect(showError).not.toHaveBeenCalled()
-    expect(updateChannel).toHaveBeenCalledOnce()
-    expect(updateChannel.mock.calls[0][1].features_config).toMatchObject({
-      bedrock_cc_compat: enabled,
-      future_feature: { enabled: true }
-    })
+    if (enabled) {
+      expect(updateChannel).not.toHaveBeenCalled()
+    } else {
+      expect(updateChannel).toHaveBeenCalledOnce()
+      expect(updateChannel.mock.calls[0][1].features_config).toMatchObject({
+        bedrock_cc_compat: false,
+        future_feature: { enabled: true }
+      })
+    }
 
     await clickButton(wrapper, 'common.edit')
     await clickButton(wrapper, 'admin.groups.platforms.anthropic')

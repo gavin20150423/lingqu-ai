@@ -1,0 +1,79 @@
+/* Shared by the workspace, portalled forms and native dialogs. Component
+   fallbacks preserve the original studio palette in dark mode. */
+html:not(.dark) body[data-user-theme=studio] {
+  --studio-face: #fff;
+  --studio-control: #f6f8fc;
+  --studio-line: #dae3ef;
+  --studio-type: #22334b;
+  --ui-surface: #ffffff;
+  --ui-subtle: #f5f8fc;
+  --ui-hover: #edf3fc;
+  --ui-line-light: #dee5ef;
+  --ui-stroke: #bfcee4;
+  --ui-ink-light: #182438;
+  --ui-secondary: #455a76;
+  --ui-quiet: #62738d;
+  --ui-link: #2659c3;
+  --ui-selection: #e8f0ff;
+  --ui-primary: #3465dc;
+  --ui-primary-end: #555ed8;
+  --ui-primary-active: #254fb8;
+  --ui-on-primary: #fff;
+  --ui-muted-control: #e8eef7;
+  --ui-disabled-ink: #637691;
+  --ui-focus: #6387e0;
+  --ui-neutral: #c3cddf;
+  --ui-good: #087863;
+  --ui-good-tint: #e7f8f3;
+  --ui-good-line: #b9e4dd;
+  --ui-warning: #a2550b;
+  --ui-warning-tint: #fff4df;
+  --ui-danger: #bd334e;
+  --ui-danger-tint: #ffebef;
+  --ui-violet: #6946bc;
+  --ui-violet-tint: #eeeaff;
+  --ui-wash: #e8f2ff;
+  --ui-wash-end: #f4f5ff;
+  --ui-wash-glow: #dedfff;
+  --ui-shadow: #1f39681c;
+  --ui-backdrop: #1a2e4f55;
+  --ui-type-mix: 32%;
+  color-scheme: light;
+  background: #f5f7fb;
+}
+html:not(.dark) .studio-shell {
+  --base: #f5f7fb;
+  --panel: #fff;
+  --tile: #edf2f9;
+  --edge: #dce4f0;
+  --fg: #182438;
+  --soft: #4a5d78;
+  --dim: #60718c;
+  --accent: #2c5cc6;
+  --cyan: #077682;
+  color-scheme: light;
+}
+html:not(.dark) .studio-rail nav a.chosen { box-shadow:none; color:#204fad }
+html:not(.dark) .studio-header { box-shadow:0 1px 4px #263e6904 }
+html:not(.dark) .studio-header .studio-wallet { font-variant-numeric:tabular-nums }
+html:not(.dark) .studio-shell .model-icon path[fill="#000000"] { fill:var(--fg) }
+html:not(.dark) .studio-legacy :is(.btn-primary,.lingqu-profile__notify button):enabled:hover { filter:brightness(.94) }
+html:not(.dark) .studio-legacy .lingqu-profile__avatar { color:var(--accent) }
+html:not(.dark) .studio-main .overview .panel { box-shadow:0 2px 5px #1d365606 }
+html:not(.dark) .studio-main .metric div svg { color:color-mix(in srgb,var(--tone) 64%,#0b2754) }
+html:not(.dark) .studio-main .mc-card .mc-logo { color:var(--fg) }
+html:not(.dark) .studio-main .mc-card .mc-star:not([aria-pressed=true]):not(:hover) { color:var(--dim) }
+html:not(.dark) .studio-main .recharge-summary .recharge-primary:enabled:hover { filter:brightness(.94) }
+html:not(.dark) body[data-user-theme=studio] :is(.input, .btn-secondary, .select-trigger, .date-picker-trigger) { background-color:white }
+html:not(.dark) body[data-user-theme=studio] .studio-legacy :is(.bg-white,.table-body,.table-body tbody td) { background-color:var(--panel) }
+html:not(.dark) body[data-user-theme=studio] .studio-legacy .table-body tbody tr:hover td { background-color:var(--ui-hover) }
+html:not(.dark) body[data-user-theme=studio] :is(.input,.select-trigger,.date-picker-trigger):focus-visible { border-color:var(--ui-focus) }
+html:not(.dark) body[data-user-theme=studio] .modal-overlay { backdrop-filter:blur(4px) }
+html:not(.dark) body[data-user-theme=studio] :is(.modal-content,.dropdown-menu,.select-dropdown-portal) { box-shadow:0 16px 48px #2437561c }
+@media(max-width:420px) {
+  .studio-header { gap:4px }
+  .studio-header .theme-button { width:29px }
+  .studio-header .studio-actions { gap:3px }
+  .studio-header .studio-wallet { padding-inline:5px }
+  .studio-header .studio-jump { padding-inline:4px }
+}

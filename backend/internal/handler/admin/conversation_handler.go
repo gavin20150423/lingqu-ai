@@ -238,12 +238,12 @@ func (h *ConversationHandler) UpdateAssignee(c *gin.Context) {
 }
 
 func (h *ConversationHandler) UnreadCount(c *gin.Context) {
-	count, err := h.conversationService.CountUnreadForAdmin(c.Request.Context())
+	summary, err := h.conversationService.AdminUnreadSummary(c.Request.Context())
 	if err != nil {
 		response.ErrorFrom(c, err)
 		return
 	}
-	response.Success(c, gin.H{"count": count})
+	response.Success(c, summary)
 }
 
 func conversationID(c *gin.Context) (int64, bool) {

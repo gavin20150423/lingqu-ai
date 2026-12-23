@@ -32,7 +32,7 @@ vi.mock('vue-i18n', async () => {
 
 async function submitCode() {
   const wrapper = mount(RedeemView, {
-    global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } },
+    global: { stubs: { UserWorkspaceLayout: { template: '<div><slot /></div>' }, Icon: true } },
   })
   await flushPromises()
   await wrapper.get('input#code').setValue(' REDEEM-CODE ')
@@ -87,7 +87,7 @@ describe('RedeemView refresh after redemption', () => {
   it('pages on the server, changes size, and resets page and total after redeeming', async () => {
     getHistory.mockResolvedValue({ items: [], total: 101 })
     const wrapper = mount(RedeemView, {
-      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } },
+      global: { stubs: { UserWorkspaceLayout: { template: '<div><slot /></div>' }, Icon: true } },
     })
     await flushPromises()
     const button = (text: string) => wrapper.findAll('button').find(b => b.text() === text)!
@@ -123,7 +123,7 @@ describe('RedeemView refresh after redemption', () => {
     const item = { id: 1, code: 'OLD-ROWS', type: 'balance', value: 20, used_at: '2026-03-08T00:00:00Z' }
     getHistory.mockResolvedValue({ items: [item], total: 61 })
     const wrapper = mount(RedeemView, {
-      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } },
+      global: { stubs: { UserWorkspaceLayout: { template: '<div><slot /></div>' }, Icon: true } },
     })
     await flushPromises()
     const button = (text: string) => wrapper.findAll('button').find(b => b.text() === text)!
@@ -161,7 +161,7 @@ describe('RedeemView refresh after redemption', () => {
       rejectOld = reject
     }))
     const wrapper = mount(RedeemView, {
-      global: { stubs: { AppLayout: { template: '<div><slot /></div>' }, Icon: true } },
+      global: { stubs: { UserWorkspaceLayout: { template: '<div><slot /></div>' }, Icon: true } },
     })
     getHistory.mockResolvedValue({ items: [{
       id: 2, code: 'NEW-ROWS', type: 'balance', value: 30, used_at: '2026-03-08T00:00:00Z',
@@ -209,6 +209,25 @@ describe('RedeemView refresh after redemption', () => {
     expect(showSuccess).toHaveBeenCalledWith('redeem.codeRedeemSuccess')
     expect((wrapper.get('input#code').element as HTMLInputElement).value).toBe('')
     wrapper.unmount()
+  })
+
+  it('only fills the field on paste and leaves redemption to the user', async () => {
+    const readText = vi.fn().mockResolvedValue('  CASE-Sensitive  ')
+    vi.stubGlobal('navigator', { clipboard: { readText } })
+    try {
+      const wrapper = mount(RedeemView, {
+        global: { stubs: { UserWorkspaceLayout: { template: '<div><slot /></div>' }, Icon: true } },
+      })
+      await flushPromises()
+      expect(readText).not.toHaveBeenCalled()
+      await wrapper.get('.voucher-field button').trigger('click')
+      await flushPromises()
+      expect((wrapper.get('#code').element as HTMLInputElement).value).toBe('CASE-Sensitive')
+      expect(redeem).not.toHaveBeenCalled()
+      wrapper.unmount()
+    } finally {
+      vi.unstubAllGlobals()
+    }
   })
 
   it('preserves the existing subscription refresh warning after successful redemption', async () => {

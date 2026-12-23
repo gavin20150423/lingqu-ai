@@ -818,8 +818,13 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				reserve:  history.reserve,
 				disabled: !cacheTurn,
 			}
+			bridgeCtx := ctx
+			if hooks != nil && hooks.SubPilotTurnContext != nil && turn > 1 {
+				// Keep preemption and ingress cancellation on the live socket.
+				bridgeCtx = withOpenAIPilotTurnLimits(ctx, hooks.SubPilotTurnContext())
+			}
 			result, bridgeErr := s.proxyOpenAIWSHTTPBridgeTurn(
-				ctx,
+				bridgeCtx,
 				c,
 				account,
 				token,
@@ -1192,8 +1197,28 @@ func (s *OpenAIGatewayService) ProxyResponsesWebSocketFromClient(
 				mappedModelBytes = []byte(mappedModel)
 			}
 		}
+		timeoutCtx := ctx
+		if hooks != nil && hooks.SubPilotTurnContext != nil {
+			timeoutCtx = hooks.SubPilotTurnContext()
+		}
+		budget := serviceBudgetForOpenAIWS(timeoutCtx, SubPilotAttemptTimeoutFromContext(timeoutCtx))
+		if SubPilotRetryBudgetExhausted(timeoutCtx) {
+			lease.MarkBroken()
+			return nil, wrapOpenAIWSIngressTurnError("read_upstream", context.DeadlineExceeded, wroteDownstream)
+		}
 		for {
-			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, s.openAIWSReadTimeout())
+			readTimeout := s.openAIWSReadTimeout()
+			if firstTokenMs == nil && budget > 0 {
+				remaining := time.Until(turnStart.Add(budget))
+				if remaining <= 0 {
+					lease.MarkBroken()
+					return nil, wrapOpenAIWSIngressTurnError("read_upstream", context.DeadlineExceeded, wroteDownstream)
+				}
+				if readTimeout <= 0 || remaining < readTimeout {
+					readTimeout = remaining
+				}
+			}
+			upstreamMessage, readErr := lease.ReadMessageWithContextTimeout(ctx, readTimeout)
 			if readErr != nil {
 				lease.MarkBroken()
 				return nil, wrapOpenAIWSIngressTurnError(

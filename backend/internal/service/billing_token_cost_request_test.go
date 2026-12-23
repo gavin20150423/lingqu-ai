@@ -5,6 +5,7 @@ package service
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/stretchr/testify/require"
@@ -215,6 +216,18 @@ func TestCalculateTokenCostForRequest_NoResolverFallsBackToCatalog(t *testing.T)
 	want, err := bs.CalculateCost("gpt-5.4", tokens, 1)
 	require.NoError(t, err)
 	require.Equal(t, want, got)
+}
+
+func TestCalculateTokenCostForRequest_PreResolvedChannelWithoutResolver(t *testing.T) {
+	bs := NewBillingService(&config.Config{}, nil)
+	resolved := channelTimeResolvedForTest(&ModelPricing{InputPricePerToken: 1e-6}, nil)
+	cost, err := bs.CalculateTokenCostForRequest(TokenCostRequest{
+		Model: "deepseek-v4-flash", Tokens: UsageTokens{InputTokens: 1000}, RateMultiplier: 0.8,
+		Resolved: resolved, PricingAt: time.Date(2026, 8, 24, 2, 0, 0, 0, time.UTC),
+	})
+	require.NoError(t, err)
+	require.InDelta(t, 1000*1e-6*2, cost.TotalCost, 1e-12)
+	require.InDelta(t, 1000*1e-6*2*0.8, cost.ActualCost, 1e-12)
 }
 
 func TestCalculateTokenCostForRequest_Fable51HasNoImplicitReasoningMultiplier(t *testing.T) {

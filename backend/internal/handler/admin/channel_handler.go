@@ -1,9 +1,11 @@
 package admin
 
 import (
+	"database/sql"
 	"fmt"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/domain"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
@@ -16,14 +18,16 @@ import (
 
 // ChannelHandler handles admin channel management
 type ChannelHandler struct {
+	pilotDB        *sql.DB
+	center         *service.PriceCenter
 	channelService *service.ChannelService
 	billingService *service.BillingService
 	pricingService *service.PricingService
 }
 
 // NewChannelHandler creates a new admin channel handler
-func NewChannelHandler(channelService *service.ChannelService, billingService *service.BillingService, pricingService *service.PricingService) *ChannelHandler {
-	return &ChannelHandler{channelService: channelService, billingService: billingService, pricingService: pricingService}
+func NewChannelHandler(channelService *service.ChannelService, billingService *service.BillingService, pricingService *service.PricingService, db *sql.DB) *ChannelHandler {
+	return &ChannelHandler{pilotDB: db, channelService: channelService, billingService: billingService, pricingService: pricingService, center: service.NewPriceCenter(db, channelService, billingService, pricingService)}
 }
 
 // --- Request / Response types ---
@@ -43,6 +47,7 @@ type createChannelRequest struct {
 }
 
 type updateChannelRequest struct {
+	Version                    *time.Time                        `json:"version"`
 	Name                       string                            `json:"name" binding:"omitempty,max=100"`
 	Description                *string                           `json:"description"`
 	Status                     string                            `json:"status" binding:"omitempty,oneof=active disabled"`
@@ -167,6 +172,7 @@ type channelResponse struct {
 	AccountStatsPricingRules   []accountStatsPricingRuleResponse `json:"account_stats_pricing_rules"`
 	CreatedAt                  string                            `json:"created_at"`
 	UpdatedAt                  string                            `json:"updated_at"`
+	Version                    time.Time                         `json:"version"`
 }
 
 type channelModelPricingResponse struct {
@@ -246,6 +252,7 @@ func channelToResponse(ch *service.Channel) *channelResponse {
 		ModelMapping:   ch.ModelMapping,
 		CreatedAt:      ch.CreatedAt.Format("2006-01-02T15:04:05Z"),
 		UpdatedAt:      ch.UpdatedAt.Format("2006-01-02T15:04:05Z"),
+		Version:        ch.UpdatedAt,
 	}
 	resp.BillingModelSource = ch.BillingModelSource
 	if resp.GroupIDs == nil {
@@ -577,6 +584,7 @@ func (h *ChannelHandler) Update(c *gin.Context) {
 	}
 
 	input := &service.UpdateChannelInput{
+		Version:                    req.Version,
 		Name:                       req.Name,
 		Description:                req.Description,
 		Status:                     req.Status,

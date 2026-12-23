@@ -1,0 +1,138 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 600 400">
+  <rect width="600" height="400" fill="#fcf1e7"/>
+  <circle cx="198" cy="115" r="69" fill="#ffdb8b"/>
+  <ellipse cx="290" cy="373" rx="230" ry="6" fill="#b5cbcf"/>
+  <g stroke="#bbd4da" stroke-width="2" fill="none">
+    <line x1="50" y1="203" x2="110" y2="203"/>
+    <line x1="85" y1="214" x2="151" y2="214"/>
+    <line x1="400" y1="196" x2="545" y2="196"/>
+    <circle cx="154" cy="296" r="73" stroke="#173248" stroke-width="9" fill="#fff"/>
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0 154 296" to="360 154 296" dur="0.82s" repeatCount="indefinite"/>
+      <line x1="154" y1="226" x2="154" y2="366"/>
+      <line x1="84" y1="296" x2="224" y2="296"/>
+      <line x1="104" y1="246" x2="204" y2="346"/>
+      <line x1="104" y1="346" x2="204" y2="246"/>
+      <circle cx="154" cy="234" r="3" fill="#f19741" stroke="none"/>
+    </g>
+    <circle cx="426" cy="296" r="73" stroke="#173248" stroke-width="9" fill="#fff"/>
+    <g>
+      <animateTransform attributeName="transform" type="rotate" from="0 426 296" to="360 426 296" dur="0.82s" repeatCount="indefinite"/>
+      <line x1="426" y1="226" x2="426" y2="366"/>
+      <line x1="356" y1="296" x2="496" y2="296"/>
+      <line x1="376" y1="246" x2="476" y2="346"/>
+      <line x1="376" y1="346" x2="476" y2="246"/>
+      <circle cx="426" cy="234" r="3" fill="#f19741" stroke="none"/>
+    </g>
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <polyline points="252,178 290.4,247 246.4,312.6" stroke="#c37236" stroke-width="11">
+      <animate attributeName="points" dur="1.64s" repeatCount="indefinite" values="
+        252,178 290.4,247 246.4,312.6;
+        252.1,177.8 292.4,245.8 241.3,306;
+        252.5,177.3 295.2,243.7 238.1,298.3;
+        253,176.5 298.8,240.8 237,290;
+        253.5,175.8 303.3,237.1 238.1,281.7;
+        253.9,175.2 308.4,232.3 241.3,274;
+        254,175 313.9,226.5 246.4,267.4;
+        253.9,175.2 319.3,219.4 253,262.3;
+        253.5,175.8 323.9,211.6 260.7,259.1;
+        253,176.5 326.9,204.3 269,258;
+        252.5,177.3 328.5,198.9 277.3,259.1;
+        252.1,177.8 328.9,196.6 285,262.3;
+        252,178 328.5,197.5 291.6,267.4;
+        252.1,177.8 327.6,201.3 296.7,274;
+        252.5,177.3 325.7,207 299.9,281.7;
+        253,176.5 322.5,214 301,290;
+        253.5,175.8 318,221.4 299.9,298.3;
+        253.9,175.2 312.2,228.5 296.7,306;
+        254,175 305.5,234.9 291.6,312.6;
+        253.9,175.2 299.1,240 285,317.7;
+        253.5,175.8 293.9,243.7 277.3,320.9;
+        253,176.5 290.6,246 269,322;
+        252.5,177.3 289.2,247.2 260.7,320.9;
+        252.1,177.8 289.3,247.5 253,317.7;
+        252,178 290.4,247 246.4,312.6"/>
+    </polyline>
+    <g transform="translate(278 299)">
+      <g transform="rotate(135)">
+        <animateTransform attributeName="transform" type="rotate" from="135" to="495" dur="1.64s" repeatCount="indefinite"/>
+        <line x2="32" stroke="#173248" stroke-width="6"/>
+        <g transform="translate(32 0)">
+          <g transform="rotate(-135)">
+            <animateTransform attributeName="transform" type="rotate" from="-135" to="-495" dur="1.64s" repeatCount="indefinite"/>
+            <line x1="-12" x2="12" stroke="#173248" stroke-width="6"/>
+            <polygon points="-9,-9 13,-6 -9,-6" fill="#c37236" stroke="#c37236" stroke-width="6"/>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g fill="none" stroke="#ef7045" stroke-width="10" stroke-linejoin="round" stroke-linecap="round">
+    <polyline points="154,296 226,222 387,210 426,296"/>
+    <polyline points="154,296 278,299 386,212 376,183 412,181"/>
+    <line x1="209" y1="195" x2="278" y2="299"/>
+    <line x1="190" y1="195" x2="243" y2="195" stroke="#173248" stroke-width="13"/>
+    <line x1="395" y1="181" x2="414" y2="181" stroke="#173248"/>
+    <circle cx="278" cy="299" r="18" fill="#fff" stroke="#173248" stroke-width="7"/>
+  </g>
+  <g stroke-linecap="round" stroke-linejoin="round" fill="none">
+    <polyline points="252,178 328.5,197.5 291.6,267.4" stroke="#f19741" stroke-width="11">
+      <animate attributeName="points" dur="1.64s" repeatCount="indefinite" values="
+        252,178 328.5,197.5 291.6,267.4;
+        252.1,177.8 327.6,201.3 296.7,274;
+        252.5,177.3 325.7,207 299.9,281.7;
+        253,176.5 322.5,214 301,290;
+        253.5,175.8 318,221.4 299.9,298.3;
+        253.9,175.2 312.2,228.5 296.7,306;
+        254,175 305.5,234.9 291.6,312.6;
+        253.9,175.2 299.1,240 285,317.7;
+        253.5,175.8 293.9,243.7 277.3,320.9;
+        253,176.5 290.6,246 269,322;
+        252.5,177.3 289.2,247.2 260.7,320.9;
+        252.1,177.8 289.3,247.5 253,317.7;
+        252,178 290.4,247 246.4,312.6;
+        252.1,177.8 292.4,245.8 241.3,306;
+        252.5,177.3 295.2,243.7 238.1,298.3;
+        253,176.5 298.8,240.8 237,290;
+        253.5,175.8 303.3,237.1 238.1,281.7;
+        253.9,175.2 308.4,232.3 241.3,274;
+        254,175 313.9,226.5 246.4,267.4;
+        253.9,175.2 319.3,219.4 253,262.3;
+        253.5,175.8 323.9,211.6 260.7,259.1;
+        253,176.5 326.9,204.3 269,258;
+        252.5,177.3 328.5,198.9 277.3,259.1;
+        252.1,177.8 328.9,196.6 285,262.3;
+        252,178 328.5,197.5 291.6,267.4"/>
+    </polyline>
+    <g transform="translate(278 299)">
+      <g transform="rotate(-45)">
+        <animateTransform attributeName="transform" type="rotate" from="-45" to="315" dur="1.64s" repeatCount="indefinite"/>
+        <line x2="32" stroke="#173248" stroke-width="6"/>
+        <g transform="translate(32 0)">
+          <g transform="rotate(45)">
+            <animateTransform attributeName="transform" type="rotate" from="45" to="-315" dur="1.64s" repeatCount="indefinite"/>
+            <line x1="-12" x2="12" stroke="#173248" stroke-width="6"/>
+            <polygon points="-9,-9 13,-6 -9,-6" fill="#f19741" stroke="#f19741" stroke-width="6"/>
+          </g>
+        </g>
+      </g>
+    </g>
+  </g>
+  <g stroke="#173248" stroke-width="5" stroke-linejoin="round">
+    <animateTransform attributeName="transform" type="translate" values="0 0;2 -3;0 0" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" dur="0.82s" repeatCount="indefinite"/>
+    <polygon points="201,167 125,109 139,164 217,184" fill="#577794"/>
+    <ellipse cx="247" cy="146" rx="91" ry="51" fill="#fff"/>
+    <g>
+      <animateTransform attributeName="transform" type="rotate" values="-1 320 140;1.5 320 140;-1 320 140" calcMode="spline" keyTimes="0;0.5;1" keySplines="0.42 0 0.58 1;0.42 0 0.58 1" dur="1.64s" repeatCount="indefinite"/>
+      <polyline points="307,140 337,62 357,82 334,161" fill="#fff"/>
+      <circle cx="344" cy="68" r="37" fill="#fff"/>
+      <polygon points="370,64 397,78 373,91" fill="#ff9e3c"/>
+      <ellipse cx="353" cy="59" rx="6" ry="6" fill="#173248" stroke="none">
+        <animate attributeName="ry" values="6;6;1;6;6" keyTimes="0;0.68;0.695;0.71;1" dur="4.92s" repeatCount="indefinite"/>
+      </ellipse>
+    </g>
+    <ellipse cx="242" cy="142" rx="61" ry="29" fill="#dfedf3"/>
+    <polygon points="285,136 306,123 384,180 364,183" fill="#dfedf3"/>
+  </g>
+</svg>

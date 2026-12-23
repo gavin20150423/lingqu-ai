@@ -64,7 +64,7 @@ func (s *aliyunOSSVideoObjectStore) Upload(ctx context.Context, key string, body
 	err := s.bucket.PutObject(key, body, options...)
 	finish()
 	if err != nil {
-		return fmt.Errorf("Alibaba Cloud OSS PutObject: %w", err)
+		return fmt.Errorf("upload video to Alibaba Cloud OSS (PutObject): %w", err)
 	}
 	return nil
 }
@@ -82,10 +82,10 @@ func (s *aliyunOSSVideoObjectStore) Open(ctx context.Context, key, rangeHeader s
 	result, err := s.bucket.DoGetObject(&aliyunoss.GetObjectRequest{ObjectKey: key}, options)
 	finish()
 	if err != nil {
-		return nil, fmt.Errorf("Alibaba Cloud OSS GetObject: %w", err)
+		return nil, fmt.Errorf("read video from Alibaba Cloud OSS (GetObject): %w", err)
 	}
 	if result == nil || result.Response == nil || result.Response.Body == nil {
-		return nil, errors.New("Alibaba Cloud OSS returned an empty object response")
+		return nil, errors.New("empty object response from Alibaba Cloud OSS")
 	}
 	header := cloneObjectHeaders(result.Response.Headers)
 	contentLength := int64(-1)
@@ -107,7 +107,7 @@ func (s *aliyunOSSVideoObjectStore) HeadBucket(ctx context.Context) error {
 	_, err := s.bucket.Client.GetBucketInfo(s.bucket.BucketName, aliyunoss.WithContext(ctx))
 	finish()
 	if err != nil {
-		return fmt.Errorf("Alibaba Cloud OSS GetBucketInfo: %w", err)
+		return fmt.Errorf("check Alibaba Cloud OSS bucket (GetBucketInfo): %w", err)
 	}
 	return nil
 }

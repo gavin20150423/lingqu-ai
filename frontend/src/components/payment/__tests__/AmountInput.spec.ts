@@ -15,6 +15,32 @@ function mountInput(value: number | null = null) {
 }
 
 describe('recharge amount input', () => {
+  it('shows the selected currency and mirrors a preset in the editable field', async () => {
+    const wrapper = mount(AmountInput, { props: { modelValue: null, currency: 'CNY' } })
+    const preset = wrapper.get('[data-testid="quick-amount-50"]')
+    expect(preset.text()).toContain('¥')
+    expect(preset.attributes('aria-pressed')).toBe('false')
+    await preset.trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[50]])
+    await wrapper.setProps({ modelValue: 50, currency: 'EUR' })
+    expect(preset.attributes('aria-pressed')).toBe('true')
+    expect(preset.text()).toContain('€')
+    expect(wrapper.get('input').element.value).toBe('50')
+    expect(wrapper.get('label').attributes('for')).toBe(wrapper.get('input').attributes('id'))
+  })
+
+  it('keeps trailing zeros when v-model updates and associates the validation error with the input', async () => {
+    const wrapper = mountInput()
+    const input = wrapper.get('input')
+    await input.setValue('12.50')
+    await wrapper.setProps({ modelValue: 12.5, error: 'Out of range' })
+    expect(input.element.value).toBe('12.50')
+    expect(input.attributes('aria-invalid')).toBe('true')
+    expect(input.attributes('aria-describedby')).toBe(wrapper.get('[role="alert"]').attributes('id'))
+    await wrapper.setProps({ error: '' })
+    expect(input.attributes('aria-describedby')).toBeUndefined()
+  })
+
   it.each(['10abc', '10.555', '-10', '1e2'])('restores the accepted amount after rejecting %s', async (value) => {
     const wrapper = mountInput(10)
     const input = wrapper.get('input')
@@ -46,6 +72,15 @@ describe('recharge bonus hints on quick amounts', () => {
     { min_amount: 100, bonus_percent: 20 },
     { min_amount: 500, bonus_percent: 30 },
   ]
+
+  it('tests discounted payment amounts against method limits without changing the selected face amount', async () => {
+    const wrapper = mount(AmountInput, {
+      props: { modelValue: null, amounts: [100, 500], min: 90, max: 400, bonusTiers: tiers, bonusMode: 'discount' },
+    })
+    expect(wrapper.find('[data-testid="quick-amount-100"]').exists()).toBe(false)
+    await wrapper.get('[data-testid="quick-amount-500"]').trigger('click')
+    expect(wrapper.emitted('update:modelValue')).toEqual([[500]])
+  })
 
   it('renders no badge or second line when no tiers are configured', () => {
     const wrapper = mount(AmountInput, { props: { modelValue: null, amounts: [50, 100, 500] } })

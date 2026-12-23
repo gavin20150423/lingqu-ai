@@ -7,21 +7,25 @@ function model(id: string, resolutions: string[], overrides: Partial<VideoModel>
 }
 
 describe('video capabilities', () => {
-  it('keeps Seedance generated audio enabled and limits 1080p to 12 seconds', () => {
-    const capability = resolveVideoCapability(model('seedance-2.0', ['480p', '720p', '1080p']))
+  it('uses advertised durations, aspect ratios and audio settings regardless of the public ID', () => {
+    const capability = resolveVideoCapability(model('seedance-2.0', ['480p', '720p', '1080p'], {
+      supports_audio: false, durations: [15, 6, 15], aspect_ratios: ['9:21', '16:9'],
+    }))
 
-    expect(capability.supportsAudio).toBe(true)
-    expect(durationsFor(capability, '1080p')).toEqual([4, 5, 6, 7, 8, 9, 10, 11, 12])
-    expect(aspectRatiosFor(capability, '720p')).not.toContain('9:21')
+    expect(capability.supportsAudio).toBe(false)
+    expect(durationsFor(capability, '1080p')).toEqual([6, 15])
+    expect(aspectRatiosFor(capability, '720p')).toContain('9:21')
     expect(aspectRatiosFor(capability, '480p')).toContain('9:21')
   })
 
-  it('intersects documented capabilities with resolutions enabled by platform pricing', () => {
+  it('does not infer media support or duration from a known model name', () => {
     const capability = resolveVideoCapability(model('ltx-2.3-fast', ['1440p']))
 
     expect(capability.resolutions).toEqual(['1440p'])
     expect(capability.defaultResolution).toBe('1440p')
-    expect(capability.durations).toEqual([6, 8, 10, 12, 14, 16, 18, 20])
+    expect(capability.durations).toEqual([])
+    expect(capability.supportsStartFrame).toBe(false)
+    expect(capability.supportsPromptEnhance).toBe(false)
   })
 
   it('preserves safe runtime values for newly configured upstream models', () => {
@@ -39,21 +43,20 @@ describe('video capabilities', () => {
   })
 
   it('keeps upload boundaries aligned with the user-facing capability panel', () => {
-    expect(videoMediaLimits.image).toMatchObject({ maxMiB: 10, minWidth: 300, maxWidth: 6000 })
-    expect(videoMediaLimits.video).toMatchObject({ maxMiB: 99, minDuration: 2, maxTotalDuration: 15 })
-    expect(videoMediaLimits.audio).toMatchObject({ maxMiB: 15, minDuration: 2, maxDuration: 15 })
+    expect(videoMediaLimits.image.maxMiB).toBe(10)
+    expect(videoMediaLimits.video.maxMiB).toBe(99)
+    expect(videoMediaLimits.audio.maxMiB).toBe(15)
   })
 
-  it('maps pricing aliases to the same documented user-facing capabilities', () => {
+  it('keeps pricing aliases independent from provider-specific presets', () => {
     const capability = resolveVideoCapability(model('grok-imagine-video-1.5', ['400p', '720p']))
-    expect(capability.label).toBe('Grok Imagine 1.5')
+    expect(capability.label).toBe('grok-imagine-video-1.5')
     expect(capability.id).toBe('grok-imagine-video-1.5')
-    expect(capability.defaultDuration).toBe(6)
-    expect(capability.requiresStartFrame).toBe(true)
-    expect(capability.usesXiaoAPIRules).toBe(true)
+    expect(capability.defaultDuration).toBe(0)
+    expect(capability.requiresStartFrame).toBe(false)
   })
 
-  it('does not apply XiaoAPI constraints to AIStartLab models with the same ID', () => {
+  it('keeps explicit OpenAI / Sora defaults', () => {
     const capability = resolveVideoCapability(model('seedance-2.0', ['720p'], {
       capability_source: 'openai_sora',
       default_duration: 10,
@@ -62,7 +65,6 @@ describe('video capabilities', () => {
     }))
 
     expect(capability.capabilitySource).toBe('aistartlab')
-    expect(capability.usesXiaoAPIRules).toBe(false)
     expect(capability.durations).toEqual([10])
     expect(capability.supportsStartFrame).toBe(false)
     expect(capability.maxReferences).toEqual({ image: 0, video: 0, audio: 0 })

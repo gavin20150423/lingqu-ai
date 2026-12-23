@@ -780,6 +780,18 @@ export default {
 
   // Redeem
   redeem: {
+    activate: 'Redeem a code',
+    activateDescription: 'Apply credit, extra concurrency or a subscription to this account.',
+    apply: 'Redeem now',
+    paste: 'Paste',
+    pasteFailed: 'Clipboard unavailable. Paste the code manually.',
+    changes: 'Redemptions and adjustments',
+    source: 'Code or source',
+    change: 'Change',
+    date: 'Date',
+    kind: 'Item',
+    concurrencyLimit: 'Concurrency limit',
+    refreshHistory: 'Refresh history',
     title: 'Redeem Code',
     description: 'Enter your redeem code to add balance or increase concurrency',
     currentBalance: 'Current Balance',

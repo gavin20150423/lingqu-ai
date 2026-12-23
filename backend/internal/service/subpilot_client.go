@@ -16,6 +16,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	pilotruntime "github.com/Wei-Shaw/sub2api/internal/pilot/runtime"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/ctxkey"
 )
 
@@ -41,8 +42,60 @@ var subPilotSharedHTTPClient = newSubPilotSharedHTTPClient()
 var subPilotReportQueue = make(chan subPilotReportJob, subPilotReportQueueSize)
 var subPilotReportWorkersOnce sync.Once
 var subPilotDroppedReports atomic.Uint64
+var outstandingSubPilotReports atomic.Int64
+
+// PendingSubPilotReports includes any in-flight lease release after failed delivery.
+func PendingSubPilotReports() int64 { return outstandingSubPilotReports.Load() }
+
+// Install only after a successful snapshot and configuration check. Existing
+// lease reports retain their owning client. Never replay a request on a second
+// scheduler when a timeout may have already acquired a lease.
+type installedPilot struct {
+	config       config.SubPilotConfig
+	client       *subPilotClient
+	clientAccess func(groupID, accountID, clientType string) bool
+}
+
+var embeddedPilot atomic.Pointer[installedPilot]
+
+func InstallPilotDispatch(ctx context.Context, cfg config.SubPilotConfig, local http.RoundTripper, secret string, clientAccess ...func(groupID, accountID, clientType string) bool) (func(), error) {
+	if !cfg.Enabled || cfg.BaseURL == "" || local == nil || secret == "" {
+		return nil, errors.New("embedded dispatch requires an enabled gateway and authenticated runtime")
+	}
+	timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
+	if timeout <= 0 {
+		timeout = subPilotDefaultTimeout
+	}
+	client := &subPilotClient{embedded: true, baseURL: "http://pilot.internal", timeout: timeout, sharedSecret: secret, client: &http.Client{Transport: local}, state: &subPilotCircuitState{}}
+	var current subPilotRuntimeConfig
+	if client.getJSONWithTimeout(ctx, subPilotRuntimeConfigPath, &current, 5*time.Second) != nil {
+		return nil, errors.New("embedded dispatch runtime unavailable")
+	}
+	client.state.runtime = current
+	client.state.lastRefresh = time.Now()
+	slot := &installedPilot{config: cfg, client: client}
+	if len(clientAccess) != 0 {
+		slot.clientAccess = clientAccess[0]
+	}
+	if !embeddedPilot.CompareAndSwap(nil, slot) {
+		return nil, errors.New("embedded dispatch already registered")
+	}
+	return func() { embeddedPilot.CompareAndSwap(slot, nil) }, nil
+}
+
+// Some native paths deliberately bypass /select. Consult explicit client tags
+// from the installed engine without a network call or a second lease.
+func pilotAccountClientAllowed(ctx context.Context, cfg *config.Config, groupID *int64, account *Account) bool {
+	slot := embeddedPilot.Load()
+	if slot == nil || slot.clientAccess == nil || slot.config != subPilotConfigFrom(cfg) ||
+		groupID == nil || account == nil || SubPilotDisabledFromContext(ctx) {
+		return true
+	}
+	return slot.clientAccess(strconv.FormatInt(*groupID, 10), strconv.FormatInt(account.ID, 10), subPilotClientType(ctx))
+}
 
 type subPilotClient struct {
+	embedded     bool
 	baseURL      string
 	timeout      time.Duration
 	sharedSecret string
@@ -105,38 +158,45 @@ type subPilotSelectRequest struct {
 	Model      string `json:"model"`
 	SessionKey string `json:"session_key,omitempty"`
 	// ClientType 告诉调度器本次请求来自哪类客户端，用于把"仅限 Claude Code 客户端"
-	// 的上游账号与普通账号分流（`claude_code` / `other`）。
+	// 的上游账号与普通账号分流（`claude_code` / `normal`）。
 	//
 	// 取空值时表示调用方还不知道客户端类型。调度器必须把"字段缺失"当作
 	// "不做客户端类型过滤"，而不是当作"非 Claude Code"——否则滚动升级期间
 	// （旧网关 + 新调度器）会把 CC 请求误判成普通请求，把账号排除掉。
 	ClientType         string   `json:"client_type,omitempty"`
+	ForcedAccountID    string   `json:"forced_account_id,omitempty"`
+	ForcedFallback     string   `json:"forced_fallback,omitempty"`
 	ExcludedAccountIDs []string `json:"excluded_account_ids,omitempty"`
 }
 
-// subPilotClientTypeClaudeCode 是 subPilotSelectRequest.ClientType 的取值之一。
-// 目前只定义这一个非空值：调度器只关心"这是不是 Claude Code 请求"，
-// 其它情况一律留空（= 未提供客户端类型，调度器不过滤任何账号），
-// 这样就不存在"新网关发了 other、旧调度器不认识"的兼容问题。
-const subPilotClientTypeClaudeCode = "claude_code"
+const (
+	subPilotClientTypeClaudeCode = "claude_code"
+	subPilotClientTypeNormal     = "normal"
+)
 
 type subPilotSelectResponse struct {
-	Decision string `json:"decision"`
-	Reason   string `json:"reason"`
-	GroupID  string `json:"group_id,omitempty"`
-	Account  struct {
+	ExcludedAccounts     map[string]string `json:"excluded_accounts"`
+	SkippedByReason      map[string]int    `json:"skipped_by_reason"`
+	RetryBudgetExhausted int               `json:"retry_budget_exhausted"`
+	Decision             string            `json:"decision"`
+	Reason               string            `json:"reason"`
+	GroupID              string            `json:"group_id,omitempty"`
+	Account              struct {
 		ID string `json:"id"`
 	} `json:"account"`
 	Lease struct {
 		ID string `json:"id"`
 	} `json:"lease"`
 	RetryPolicy struct {
+		Exhausted         bool   `json:"exhausted"`
 		AttemptTimeoutMS  int64  `json:"attempt_timeout_ms"`
 		RemainingBudgetMS *int64 `json:"remaining_budget_ms"`
 	} `json:"retry_policy"`
 }
 
 type subPilotSelectResult struct {
+	ClientDeniedIDs map[int64]struct{}
+	StopFallback    bool
 	AccountID       int64
 	LeaseID         string
 	RequestID       string
@@ -189,6 +249,9 @@ type subPilotReportFailureRequest struct {
 func newSubPilotClient(cfg config.SubPilotConfig) *subPilotClient {
 	if !cfg.Enabled || strings.TrimSpace(cfg.BaseURL) == "" {
 		return nil
+	}
+	if slot := embeddedPilot.Load(); slot != nil && slot.config == cfg {
+		return slot.client
 	}
 	timeout := time.Duration(cfg.TimeoutMS) * time.Millisecond
 	if timeout <= 0 {
@@ -275,11 +338,26 @@ func (c *subPilotClient) recommendAccountWithOwnership(ctx context.Context, req 
 		return nil, handledErr != nil, handledErr
 	}
 	c.recordSuccess()
+	denied := make(map[int64]struct{})
+	for id, reason := range resp.ExcludedAccounts {
+		if reason == "client_type_mismatch" {
+			if accountID, err := strconv.ParseInt(id, 10, 64); err == nil && accountID > 0 {
+				denied[accountID] = struct{}{}
+			}
+		}
+	}
+	// Older dispatchers return aggregate counts only. In that case there is
+	// no safe way for native fallback to identify the incompatible accounts.
+	stopFallback := resp.RetryPolicy.Exhausted || resp.RetryBudgetExhausted > 0 ||
+		resp.SkippedByReason["retry_budget_exhausted"] > 0 ||
+		(resp.SkippedByReason["client_type_mismatch"] > 0 && len(denied) == 0)
 	if resp.Decision != "selected" {
 		return &subPilotSelectResult{
-			RequestID: req.RequestID,
-			Decision:  strings.TrimSpace(resp.Decision),
-			Reason:    strings.TrimSpace(resp.Reason),
+			ClientDeniedIDs: denied,
+			StopFallback:    stopFallback,
+			RequestID:       req.RequestID,
+			Decision:        strings.TrimSpace(resp.Decision),
+			Reason:          strings.TrimSpace(resp.Reason),
 		}, true, nil
 	}
 	accountID, err := strconv.ParseInt(strings.TrimSpace(resp.Account.ID), 10, 64)
@@ -292,6 +370,8 @@ func (c *subPilotClient) recommendAccountWithOwnership(ctx context.Context, req 
 		return nil, handledErr != nil, handledErr
 	}
 	return &subPilotSelectResult{
+		ClientDeniedIDs: denied,
+		StopFallback:    stopFallback,
 		AccountID:       accountID,
 		LeaseID:         strings.TrimSpace(resp.Lease.ID),
 		RequestID:       req.RequestID,
@@ -348,27 +428,35 @@ func (c *subPilotClient) takeoverActive(ctx context.Context) bool {
 	return !c.isBypassed() || !runtime.DispatchFailOpen
 }
 
+// Usage callbacks may obtain a fresh client after the embedded scheduler has
+// detached. Never send a local lease to the external scheduler. A retained
+// embedded client can still finish its own in-flight request.
+func (c *subPilotClient) acceptsLease(leaseID string) bool {
+	return c != nil && (c.embedded || !pilotruntime.IsEmbeddedLease(leaseID))
+}
+
 func (c *subPilotClient) reportSuccess(ctx context.Context, req subPilotReportSuccessRequest) {
-	if c == nil {
+	if !c.acceptsLease(req.LeaseID) {
 		return
 	}
 	c.enqueueReport(subPilotReportSuccessPath, req)
 }
 
 func (c *subPilotClient) reportFailure(ctx context.Context, req subPilotReportFailureRequest) SubPilotRetryDirective {
-	if c == nil {
+	if !c.acceptsLease(req.LeaseID) {
 		return SubPilotRetryDirective{}
 	}
 	headers, err := c.postJSONWithTimeoutHeaders(ctx, subPilotReportFailurePath, req, nil, c.failureReportTimeout())
 	if err != nil {
 		slog.Debug("subpilot synchronous failure report failed", "error", err)
+		c.releaseUnreportedLease(req)
 		return SubPilotRetryDirective{}
 	}
 	return parseSubPilotRetryDirective(headers)
 }
 
 func (c *subPilotClient) releaseLease(ctx context.Context, req subPilotReleaseLeaseRequest) {
-	if c == nil {
+	if !c.acceptsLease(req.LeaseID) {
 		return
 	}
 	c.enqueueReport(subPilotReleaseLeasePath, req)
@@ -376,13 +464,46 @@ func (c *subPilotClient) releaseLease(ctx context.Context, req subPilotReleaseLe
 
 func (c *subPilotClient) enqueueReport(path string, payload any) {
 	subPilotReportWorkersOnce.Do(startSubPilotReportWorkers)
+	c.enqueueReportTo(subPilotReportQueue, path, payload)
+}
+
+func (c *subPilotClient) enqueueReportTo(queue chan<- subPilotReportJob, path string, payload any) {
+	outstandingSubPilotReports.Add(1)
 	select {
-	case subPilotReportQueue <- subPilotReportJob{client: c, path: path, payload: payload}:
+	case queue <- subPilotReportJob{client: c, path: path, payload: payload}:
 	default:
 		dropped := subPilotDroppedReports.Add(1)
 		if dropped == 1 || dropped%1000 == 0 {
 			slog.Warn("subpilot report queue full", "dropped", dropped)
 		}
+		c.releaseUnreportedLease(payload)
+		outstandingSubPilotReports.Add(-1)
+	}
+}
+
+// On a lost acknowledgement, release only the exact lease on its owning
+// in-process runtime. The release endpoint is idempotent and does not record
+// outcomes. Never replay /select, requeue into a full queue or call a sidecar.
+func (c *subPilotClient) releaseUnreportedLease(payload any) {
+	if c == nil || !c.embedded {
+		return
+	}
+	var release subPilotReleaseLeaseRequest
+	switch req := payload.(type) {
+	case subPilotReportFailureRequest:
+		release = subPilotReleaseLeaseRequest{RequestID: req.RequestID, AccountID: req.AccountID, LeaseID: req.LeaseID}
+	case subPilotReportSuccessRequest:
+		release = subPilotReleaseLeaseRequest{RequestID: req.RequestID, AccountID: req.AccountID, LeaseID: req.LeaseID}
+	case subPilotReleaseLeaseRequest:
+		release = req
+	default:
+		return
+	}
+	if !pilotruntime.IsEmbeddedLease(release.LeaseID) {
+		return
+	}
+	if err := c.postJSONWithTimeout(context.Background(), subPilotReleaseLeasePath, release, nil, c.failureReportTimeout()); err != nil {
+		slog.Warn("subpilot local lease release failed after lost report", "error", err)
 	}
 }
 
@@ -396,7 +517,9 @@ func startSubPilotReportWorkers() {
 				cancel()
 				if err != nil {
 					slog.Debug("subpilot async report failed", "path", job.path, "error", err)
+					job.client.releaseUnreportedLease(job.payload)
 				}
+				outstandingSubPilotReports.Add(-1)
 			}
 		}()
 	}
@@ -633,8 +756,26 @@ func (c *subPilotClient) handleRuntimeError(message string, err error, failOpen 
 	return fmt.Errorf("%s: %w", message, err)
 }
 
+type subPilotDispatchIDKey struct{}
+
+// WithSubPilotDispatchID keeps failover on the same per-turn dispatch budget
+// without changing the logging or billing identity of a WebSocket connection.
+func WithSubPilotDispatchID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, subPilotDispatchIDKey{}, id)
+}
+
 func subPilotRequestID(ctx context.Context) string {
+	if id := subPilotContextRequestID(ctx); id != "" {
+		return id
+	}
+	return generateRequestID()
+}
+
+func subPilotContextRequestID(ctx context.Context) string {
 	if ctx != nil {
+		if id, _ := ctx.Value(subPilotDispatchIDKey{}).(string); id != "" {
+			return id
+		}
 		if v, _ := ctx.Value(ctxkey.ClientRequestID).(string); strings.TrimSpace(v) != "" {
 			return strings.TrimSpace(v)
 		}
@@ -642,7 +783,7 @@ func subPilotRequestID(ctx context.Context) string {
 			return strings.TrimSpace(v)
 		}
 	}
-	return generateRequestID()
+	return ""
 }
 
 func subPilotRequestType(stream bool, openAIWSMode bool) string {

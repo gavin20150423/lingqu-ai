@@ -1,147 +1,127 @@
 <template>
-  <button
-    type="button"
-    class="group text-left p-5 rounded-2xl min-h-[280px] w-full bg-white/70 backdrop-blur-xl border border-gray-200/80 shadow-card dark:bg-dark-800/60 dark:border-dark-700/70 hover:-translate-y-1 hover:shadow-card-hover dark:hover:border-primary-500/30 hover:border-gray-300 transition-all duration-300 ease-out flex flex-col"
-    @click="emit('click')"
-  >
-    <!-- Header: icon + name/model + status chip -->
-    <div class="flex items-start gap-3">
-      <span
-        class="w-9 h-9 rounded-xl ring-1 ring-black/5 dark:ring-white/10 grid place-items-center flex-shrink-0"
-        :class="[providerGradient(item.provider), providerTintClass]"
-      >
+  <div class="channel-card monitor-columns" role="row" @click="emit('click')">
+    <div class="channel-head" role="cell">
+      <span :title="providerLabel(item.provider)" class="provider">
         <ProviderIcon :provider="item.provider" :size="20" />
       </span>
-      <div class="flex-1 min-w-0">
-        <div class="text-base font-semibold truncate text-gray-900 dark:text-gray-100">
-          {{ item.name }}
-        </div>
-        <div class="mt-0.5 flex items-center gap-1.5 min-w-0">
-          <span
-            class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium flex-shrink-0"
-            :class="providerBadgeClass(item.provider)"
-          >
-            {{ providerLabel(item.provider) }}
-          </span>
-          <!-- 纯配额模式主模型是占位符 "quota"，展示层替换为本地化「配额」标签 -->
-          <span class="font-mono text-xs truncate text-gray-500 dark:text-gray-400">
-            {{ formatMonitorModel(item.primary_model) }}
-          </span>
-          <span
-            v-if="item.group_name"
-            class="inline-flex items-center rounded-md px-1.5 py-0.5 text-[10px] font-medium bg-gray-100 text-gray-600 dark:bg-dark-700 dark:text-gray-300 flex-shrink-0"
-          >
-            {{ item.group_name }}
-          </span>
+      <div class="identity">
+        <strong :title="item.name">{{ item.name }}</strong>
+        <div class="models">
+          <span :title="modelLabel">{{ modelLabel }}</span>
+          <small v-if="item.extra_models?.length" :title="'另含 ' + item.extra_models.length + ' 个模型'">+{{ item.extra_models.length }}</small>
+          <span v-if="item.group_name" class="group-inline">· {{ item.group_name }}</span>
         </div>
       </div>
-      <span
-        class="px-2.5 py-1 rounded-full text-xs font-semibold flex-shrink-0"
-        :class="statusBadgeClass(item.primary_status)"
-      >
-        {{ statusLabel(item.primary_status) }}
-      </span>
     </div>
-
-    <!-- Metrics -->
-    <MonitorMetricPair
-      primary-icon="bolt"
-      :primary-label="t('monitorCommon.dialogLatency')"
-      :primary-value="formatLatency(item.primary_latency_ms)"
-      primary-unit="ms"
-      secondary-icon="globe"
-      :secondary-label="t('monitorCommon.endpointPing')"
-      :secondary-value="formatLatency(item.primary_ping_latency_ms)"
-      secondary-unit="ms"
-    />
-
-    <!-- 配额模式：最新用量/余额快照（服务端已按系统开关剥离，此处 flag 为纵深防御） -->
-    <MonitorQuotaView v-if="quotaVisible" :snapshot="item.latest_quota" class="mt-2" />
-
-    <!-- Divider -->
-    <div class="mt-4 border-t border-gray-100 dark:border-dark-700/60"></div>
-
-    <!-- Availability row -->
-    <MonitorAvailabilityRow
-      :window-label="availabilityLabel"
-      :value="availabilityValue"
-      :samples-label="extraModelsCountLabel"
-    />
-
-    <!-- Timeline -->
-    <MonitorTimeline
-      :buckets="item.timeline"
-      :countdown-seconds="countdownSeconds"
-    />
-  </button>
+    <div v-if="grouped" role="cell" class="group-col" :title="item.group_name">{{ item.group_name || '—' }}</div>
+    <div class="probe-state" role="cell" :data-state="state">
+      <i />{{ probeLabels[state] }}
+    </div>
+    <div role="cell" class="metric">
+      <span class="key">{{ window.slice(0, -1) }} 天可用率</span>
+      {{ availabilityValue == null ? '—' : formatPercent(availabilityValue) }}
+    </div>
+    <div role="cell" class="metric">
+      <span class="key">模型响应</span>
+      {{ response.value }}<small>{{ response.unit }}</small>
+    </div>
+    <div role="cell" class="metric">
+      <span class="key">网络延迟</span>
+      {{ network.value }}<small>{{ network.unit }}</small>
+    </div>
+    <div role="cell" class="history" @click.stop>
+      <MonitorTimeline compact :length="36" :buckets="item.timeline" :countdown-seconds="0" />
+    </div>
+    <div role="cell" class="time-col" :title="lastChecked?.full">{{ lastChecked?.label ?? '—' }}</div>
+    <div role="cell" class="action">
+      <button type="button" aria-haspopup="dialog" :aria-label="item.name + ' 查看详情'" @click.stop="emit('click')">
+        <Icon name="chevronRight" size="sm" />
+      </button>
+    </div>
+    <div v-if="quotaVisible" role="cell" class="quota" @click.stop>
+      <MonitorQuotaView :snapshot="item.latest_quota" />
+    </div>
+  </div>
 </template>
 
 <script setup lang="ts">
 import { computed } from 'vue'
-import { useI18n } from 'vue-i18n'
 import type { UserMonitorView } from '@/api/channelMonitor'
-import {
-  useChannelMonitorFormat,
-  providerGradient,
-} from '@/composables/useChannelMonitorFormat'
+import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import { isChannelMonitorQuotaVisible } from '@/utils/featureFlags'
+import Icon from '@/components/icons/Icon.vue'
 import ProviderIcon from './ProviderIcon.vue'
-import MonitorMetricPair from './MonitorMetricPair.vue'
-import MonitorAvailabilityRow from './MonitorAvailabilityRow.vue'
 import MonitorTimeline from './MonitorTimeline.vue'
 import MonitorQuotaView from '@/components/common/MonitorQuotaView.vue'
-
-// 图标配色与 utils/platformColors.ts 的平台色对齐（新 4 家 + ollama_cloud）。
-const PROVIDER_TINT: Record<string, string> = {
-  openai: 'text-emerald-600 dark:text-emerald-300',
-  anthropic: 'text-orange-600 dark:text-orange-300',
-  gemini: 'text-sky-600 dark:text-sky-300',
-  grok: 'text-zinc-700 dark:text-zinc-200',
-  antigravity: 'text-purple-600 dark:text-purple-300',
-  kimi: 'text-pink-600 dark:text-pink-300',
-  zhipu: 'text-indigo-600 dark:text-indigo-300',
-  deepseek: 'text-teal-600 dark:text-teal-300',
-  opencode_go: 'text-amber-700 dark:text-amber-300',
-  ollama_cloud: 'text-stone-600 dark:text-stone-300',
-}
+import { probeLabels, probeLatency, probeState } from './probeStatus'
 
 const props = defineProps<{
+  grouped?: boolean
   item: UserMonitorView
   window: '7d' | '15d' | '30d'
   availabilityValue: number | null
-  countdownSeconds: number
 }>()
 
 const emit = defineEmits<{
   (e: 'click'): void
 }>()
 
-const { t } = useI18n()
-const {
-  statusLabel,
-  statusBadgeClass,
-  providerLabel,
-  providerBadgeClass,
-  formatLatency,
-  formatMonitorModel,
-} = useChannelMonitorFormat()
+const { providerLabel, formatMonitorModel, formatPercent } = useChannelMonitorFormat()
+const response = computed(() => probeLatency(props.item.primary_latency_ms))
+const network = computed(() => probeLatency(props.item.primary_ping_latency_ms))
+const state = computed(() => probeState(props.item.primary_status))
+const quotaVisible = computed(() => isChannelMonitorQuotaVisible() && !!props.item.latest_quota)
 
-const providerTintClass = computed(() =>
-  PROVIDER_TINT[props.item.provider] ?? 'text-gray-500 dark:text-gray-300'
-)
 
-const quotaVisible = computed(
-  () => isChannelMonitorQuotaVisible() && !!props.item.latest_quota
-)
-
-const availabilityLabel = computed(() => {
-  const win = t(`channelStatus.windowTab.${props.window}`)
-  return `${t('monitorCommon.availabilityPrefix')} · ${win}`
-})
-
-const extraModelsCountLabel = computed(() => {
-  const count = props.item.extra_models?.length ?? 0
-  if (count === 0) return undefined
-  return t('monitorCommon.extraModelsCount', { n: count })
+const modelLabel = computed(() => formatMonitorModel(props.item.primary_model))
+const lastChecked = computed(() => {
+  let latest = 0
+  for (const point of props.item.timeline ?? []) {
+    const time = Date.parse(point.checked_at)
+    if (time > latest) latest = time
+  }
+  if (!latest) return null
+  const date = new Date(latest)
+  const label = date.toDateString() === new Date().toDateString()
+    ? date.toLocaleTimeString('zh-CN', { hour12: false })
+    : date.toLocaleDateString('zh-CN', { month: '2-digit', day: '2-digit' })
+  return { label, full: date.toLocaleString('zh-CN', { hour12: false }) }
 })
 </script>
+
+<style scoped>
+.channel-card { font-size:13px; line-height:18px; min-height:52px; border-top:1px solid var(--rule); color:var(--ui-ink-light,#d5ddec); cursor:pointer }
+.channel-card:last-child { border-radius:0 0 8px 8px }
+.channel-card:hover,.channel-card:focus-within { background:var(--ui-hover,#181f2c) }
+.channel-head,.models,.probe-state,.action button { display:flex; align-items:center; min-width:0 }
+.channel-head { gap:11px; padding:7px 0 }
+.identity { min-width:0; flex:auto }
+.identity strong,.models span,.group-col { display:block; overflow:hidden; white-space:nowrap; text-overflow:ellipsis }
+.identity strong { font-weight:550; color:var(--ui-ink-light,#eef3fc); font-size:13px }
+.provider { display:grid; place-items:center; width:22px; flex:none }
+.models { gap:5px; font-size:12px; line-height:17px; color:var(--ui-quiet,#8f9eb6); margin-top:1px }
+.models .group-inline,.key { display:none }
+.models small { font-size:11px; color:var(--ui-secondary,#acbdd8); flex:none; white-space:nowrap }
+.probe-state { color:var(--probe,var(--ui-quiet,#9caac1)); gap:7px; font-size:12px; white-space:nowrap }
+.probe-state i { background:currentColor; height:6px; width:6px; border-radius:50% }
+.group-col,.time-col { color:var(--ui-secondary,#a6b2c8); font-size:12px }
+.metric,.time-col { text-align:right; white-space:nowrap }
+.metric small { margin-left:3px; font-size:11px; color:var(--ui-quiet,#93a2ba) }
+.history { margin-inline:1cqi; min-width:0; container-type:inline-size; cursor:default }
+.action button { height:30px; width:100%; justify-content:center; color:var(--ui-quiet,#8493ac) }
+.channel-card:hover .action button,.action button:focus-visible { color:var(--ui-link,#afcaff) }
+.quota { grid-column:1 / -1; padding:0 0 10px; min-width:0; cursor:default }
+@container board (max-width: 875px) {
+  .models .group-inline { display:block; flex-shrink:.5 }
+}
+@container board (max-width: 660px) {
+  .channel-card.monitor-columns { position:relative }
+  .channel-head { grid-column:span 2; padding:0; gap:7px }
+  .probe-state { justify-self:end; margin-right:18px }
+  .action { position:absolute; right:5px; top:15px }
+  .action button { width:22px }
+  .metric { text-align:left }
+  .key { display:block; font-size:11px; color:var(--ui-quiet,#93a2ba) }
+  .history { grid-column:1/-1; margin:0 }
+}
+</style>

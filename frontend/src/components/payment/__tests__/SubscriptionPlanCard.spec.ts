@@ -52,6 +52,14 @@ const mountPlanCard = (groupPlatform: string, overrides: Partial<SubscriptionPla
   });
 
 describe("SubscriptionPlanCard", () => {
+  it("marks only the active tier within a model family", async () => {
+    const wrapper = mountPlanCard("openai");
+    await wrapper.setProps({ activeSubscriptions: [{ group_id: 10, plan_id: 2, status: "active" }] as import("@/types").UserSubscription[] });
+    expect(wrapper.text()).not.toContain("当前套餐");
+    await wrapper.setProps({ activeSubscriptions: [{ group_id: 10, plan_id: 1, status: "active" }] as import("@/types").UserSubscription[] });
+    expect(wrapper.text()).toContain("当前套餐");
+  });
+
   it("does not show Antigravity model scopes for OpenAI plans", () => {
     const text = mountPlanCard("openai").text();
 
@@ -124,9 +132,10 @@ describe("SubscriptionPlanCard", () => {
     const title = wrapper.get("h3");
     const price = wrapper.find(".subscription-plan-card__price");
 
+    expect(title.text()).toBe("Enterprise Global Acceleration Subscription with Priority Support");
     expect(wrapper.find(".subscription-plan-card__identity").text()).toContain("OpenAI");
     expect(price.text()).toContain("$123.45");
-    expect(price.text()).toContain("/ 30payment.days");
+    expect(price.text()).toContain("/ 30days");
     expect(wrapper.get("p").text()).toBe("Includes advanced models and priority support.");
     expect(wrapper.find(".subscription-plan-card__footer button").text()).toContain("立即订阅");
   });
@@ -152,6 +161,18 @@ describe("SubscriptionPlanCard", () => {
     expect(wrapper.find(".subscription-plan-card__metrics").text()).toContain("$270.00");
     expect(wrapper.find(".subscription-plan-card__entitlement-value").text()).toBe("深度推理协作，适合复杂工程任务");
     expect(wrapper.find(".subscription-plan-card__entitlement-value").text()).not.toContain("计费");
+  });
+
+  it("shows the gifted balance and rolling limits independently from the plan currency", () => {
+    const wrapper = mountPlanCard("openai", {
+      currency: "CNY",
+      entitlements: { gpt: 12, codex: 25 },
+      daily_limit_usd: 8,
+    });
+    const metrics = wrapper.get(".subscription-plan-card__metrics").text();
+    expect(metrics).toContain("套餐额度$37.00");
+    expect(metrics).toContain("日限额$8.00");
+    expect(wrapper.get(".subscription-plan-card__price").text()).toContain("¥10.00");
   });
 
   it("keeps the standalone entitlement summary distinct by tier", () => {

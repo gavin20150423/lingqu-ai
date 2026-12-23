@@ -1,179 +1,129 @@
 <template>
   <UserWorkspaceLayout>
-    <div class="store-page mx-auto w-full max-w-6xl space-y-5">
-      <section class="store-hero overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-900">
-        <div class="grid gap-5 p-5 md:grid-cols-[1.4fr_0.8fr] md:p-6">
-          <div class="min-w-0">
-            <p class="text-sm font-medium text-primary-600 dark:text-primary-400">{{ t('store.badge') }}</p>
-            <h1 class="mt-2 text-2xl font-bold text-gray-900 dark:text-white md:text-3xl">
-              {{ t('store.title') }}
-            </h1>
-            <p class="mt-2 max-w-2xl text-sm leading-6 text-gray-600 dark:text-gray-300">
-              {{ t('store.description') }}
-            </p>
+    <div class="store-page w-full min-w-0">
+      <header class="catalog-head">
+        <div>
+          <div class="catalog-title">
+            <h1>{{ activeStoreTab === 'products' ? t('store.title') : t('store.history') }}</h1>
+            <span v-if="preview" class="catalog-demo">{{ preview.badge }}</span>
           </div>
-          <div class="grid grid-cols-2 gap-3">
-            <div class="rounded-lg bg-gray-50 p-4 dark:bg-dark-800">
-              <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('store.productCount') }}</p>
-              <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ products.length }}</p>
-            </div>
-            <div class="rounded-lg bg-gray-50 p-4 dark:bg-dark-800">
-              <p class="text-xs text-gray-500 dark:text-dark-400">{{ t('store.availableStock') }}</p>
-              <p class="mt-1 text-2xl font-bold text-gray-900 dark:text-white">{{ totalStock }}</p>
-            </div>
+          <div v-if="activeStoreTab === 'products'" class="catalog-meta">
+            <template v-if="!loading">
+              <span>{{ t('store.summary', { count: enabledProducts.length }) }}</span>
+              <span>{{ t('store.stockSummary', { count: totalStock }) }}</span>
+            </template>
+            <span v-if="enabledProducts.length && enabledProducts.every(p => p.auto_delivery)">
+              <Icon name="checkCircle" size="sm" />{{ t('store.autoclaim') }}
+            </span>
           </div>
+          <p v-else class="catalog-meta">{{ preview?.historyHint || t('store.historyHint') }}</p>
         </div>
-      </section>
-
-      <div class="flex items-center gap-2 rounded-lg border border-gray-200 bg-white p-1 dark:border-dark-700 dark:bg-dark-900">
-        <button
-          type="button"
-          class="store-section-tab"
-          :class="{ 'store-section-tab-active': activeStoreTab === 'products' }"
-          @click="activeStoreTab = 'products'"
-        >
-          <span>商城商品</span>
-          <span class="store-section-count">{{ products.length }}</span>
+        <button v-if="!loading && (authStore.isAuthenticated || preview) && paymentPhase === 'select'" type="button"
+          class="catalog-switch" @click="activeStoreTab === 'products' ? openOrderHistory() : activeStoreTab = 'products'">
+          <template v-if="activeStoreTab === 'products'">
+            <Icon name="clock" size="sm" />{{ t('store.history') }}
+            <span>{{ orderTotal }}</span>
+          </template>
+          <template v-else><Icon name="arrowLeft" size="sm" />{{ t('store.back') }}</template>
         </button>
-        <button
-          v-if="authStore.isAuthenticated"
-          type="button"
-          class="store-section-tab"
-          :class="{ 'store-section-tab-active': activeStoreTab === 'orders' }"
-          @click="openOrderHistory"
-        >
-          <span>我的购买记录</span>
-          <span class="store-section-count">{{ orderTotal }}</span>
-        </button>
-      </div>
+      </header>
 
-      <div v-if="loading" class="flex justify-center py-16">
+      <div v-if="loading" class="flex justify-center py-16" role="status" :aria-label="t('common.loading')">
         <div class="h-8 w-8 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
       </div>
 
-      <template v-else-if="paymentPhase === 'paying'">
-        <PaymentStatusPanel
-          :order-id="paymentState.orderId"
-          :qr-code="paymentState.qrCode"
-          :expires-at="paymentState.expiresAt"
-          :payment-type="paymentState.paymentType"
-          :pay-url="paymentState.payUrl"
-          :order-type="paymentState.orderType"
-          :payment-mode="paymentState.paymentMode"
-          @done="resetPayment"
-          @success="handlePaymentSuccess"
-          @settled="handlePaymentSettled"
-        />
-      </template>
+      <PaymentStatusPanel
+        v-else-if="paymentPhase === 'paying'"
+        :order-id="paymentState.orderId"
+        :qr-code="paymentState.qrCode"
+        :expires-at="paymentState.expiresAt"
+        :payment-type="paymentState.paymentType"
+        :pay-url="paymentState.payUrl"
+        :order-type="paymentState.orderType"
+        :payment-mode="paymentState.paymentMode"
+        @done="resetPayment"
+        @success="handlePaymentSuccess"
+        @settled="handlePaymentSettled"
+      />
 
       <template v-else-if="activeStoreTab === 'products'">
-        <div class="flex gap-2 overflow-x-auto pb-1">
-          <button
-            type="button"
-            class="store-filter"
-            :class="{ 'store-filter-active': selectedCategoryId === 0 }"
-            @click="selectedCategoryId = 0"
-          >
-            {{ t('common.all') }}
-          </button>
-          <button
-            v-for="category in activeCategories"
-            :key="category.id"
-            type="button"
-            class="store-filter"
-            :class="{ 'store-filter-active': selectedCategoryId === category.id }"
-            @click="selectedCategoryId = category.id"
-          >
-            {{ category.name }}
-          </button>
+        <div class="catalog-toolbar">
+          <div class="catalog-filters">
+            <button type="button" class="store-filter" :aria-pressed="selectedCategoryId === 0" @click="selectedCategoryId = 0">
+              <Icon name="grid" size="sm" />{{ t('store.browse') }}
+            </button>
+            <button v-for="category in activeCategories" :key="category.id" type="button"
+              class="store-filter" :aria-pressed="selectedCategoryId === category.id" @click="selectedCategoryId = category.id">
+              {{ category.name }}
+            </button>
+          </div>
+          <div class="catalog-tools">
+            <label class="catalog-search">
+              <Icon name="search" size="sm" />
+              <input v-model="query" type="search" :aria-label="t('store.search')" :placeholder="t('store.search')" />
+            </label>
+            <label class="catalog-sort">
+              <select v-model="sort" :aria-label="t('store.sort')">
+                <option value="default">{{ t('store.defaultSort') }}</option>
+                <option value="asc">{{ t('store.priceAsc') }}</option>
+                <option value="desc">{{ t('store.priceDesc') }}</option>
+              </select>
+              <Icon name="chevronDown" size="sm" />
+            </label>
+          </div>
         </div>
 
-        <div v-if="filteredProducts.length === 0" class="rounded-lg border border-gray-200 bg-white p-12 text-center dark:border-dark-700 dark:bg-dark-900">
-          <p class="text-gray-500 dark:text-dark-400">{{ t('store.empty') }}</p>
+        <div v-if="!filteredProducts.length" role="status" class="catalog-empty">
+          <Icon name="inbox" size="xl" />
+          <p>{{ enabledProducts.length ? t('store.noResults') : t('store.empty') }}</p>
+          <button v-if="query || selectedCategoryId" type="button" @click="resetFilters">{{ t('store.resetFilters') }}</button>
         </div>
-
-        <div v-else class="grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
-          <article
-            v-for="product in filteredProducts"
-            :key="product.id"
-            class="store-product-card"
-          >
-            <div class="flex min-w-0 flex-1 flex-col">
-              <div class="flex items-start justify-between gap-3">
-                <div class="min-w-0">
-                  <p class="truncate text-xs font-medium text-primary-600 dark:text-primary-400">
-                    {{ product.category?.name || categoryName(product.category_id) }}
-                  </p>
-                  <h2 class="mt-1 line-clamp-2 text-lg font-semibold text-gray-900 dark:text-white">
+        <div v-else class="catalog-grid">
+          <article v-for="product in filteredProducts" :key="product.id" class="store-product-card"
+            :class="{ unavailable: !isProductPurchasable(product) }">
+            <StoreCover :product="product" :category="product.category?.name || categoryName(product.category_id)"
+              :caption="preview?.caption(product.id)" />
+            <div class="catalog-body">
+              <div class="catalog-heading">
+                <h2>
+                  <button type="button" class="catalog-details" aria-haspopup="dialog"
+                    :title="productDescriptionPreview(product)" @click="startCheckout(product)">
                     {{ product.name }}
-                  </h2>
-                </div>
-                <span class="shrink-0 rounded-md bg-gray-100 px-2 py-1 text-xs font-medium text-gray-600 dark:bg-dark-700 dark:text-dark-300">
-                  {{ stockBadgeText(product) }}
-                </span>
+                  </button>
+                </h2>
+                <span class="catalog-stock">{{ stockBadgeText(product) }}</span>
               </div>
-              <div
-                class="store-description"
-                :class="{ 'store-description-interactive': productDescription(product) }"
-                :tabindex="productDescription(product) ? 0 : undefined"
-                :aria-describedby="productDescription(product) ? `store-product-description-${product.id}` : undefined"
-              >
-                <p class="line-clamp-3 min-h-[3.75rem] text-sm leading-5 text-gray-500 dark:text-dark-400">
-                  {{ productDescriptionPreview(product) }}
-                </p>
-                <div
-                  v-if="productDescription(product)"
-                  :id="`store-product-description-${product.id}`"
-                  class="store-description-popover"
-                  role="tooltip"
-                >
-                  {{ productDescription(product) }}
-                </div>
+              <p class="catalog-description">{{ productDescriptionPreview(product) }}</p>
+              <div v-if="isDrawProduct(product)" class="catalog-reward">
+                <span>{{ t('store.drawProgress') }}</span>
+                <strong>{{ drawProgressText(product) }}</strong>
               </div>
-              <div v-if="isDrawProduct(product)" class="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-sm dark:bg-dark-800">
-                <div class="flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawProgress') }}</span>
-                  <span class="font-semibold text-gray-900 dark:text-white">{{ drawProgressText(product) }}</span>
-                </div>
+              <div v-else-if="isLoadFactorCreditsProduct(product)" class="catalog-reward">
+                <span>{{ t('store.loadFactorCreditsPerUnit') }}</span>
+                <strong>+{{ product.load_factor_credits_per_unit }}</strong>
               </div>
-              <div v-else-if="isLoadFactorCreditsProduct(product)" class="mt-3 rounded-lg bg-gray-50 px-3 py-2 text-sm dark:bg-dark-800">
-                <div class="flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.loadFactorCreditsPerUnit') }}</span>
-                  <span class="font-semibold text-emerald-600 dark:text-emerald-300">+{{ product.load_factor_credits_per_unit }}</span>
+              <footer>
+                <div class="catalog-price">
+                  <strong><small>¥</small>{{ product.price.toFixed(2) }}</strong>
+                  <del v-if="product.original_price">¥{{ product.original_price.toFixed(2) }}</del>
                 </div>
-              </div>
-              <div class="mt-4 flex items-end justify-between gap-3">
-                <div>
-                  <span v-if="product.original_price" class="text-sm text-gray-400 line-through dark:text-dark-500">
-                    ¥{{ product.original_price.toFixed(2) }}
-                  </span>
-                  <div class="text-2xl font-bold text-gray-900 dark:text-white">¥{{ product.price.toFixed(2) }}</div>
-                </div>
-                <button
-                  type="button"
-                  class="btn btn-primary min-h-[44px] px-4"
-                  :disabled="!isProductPurchasable(product)"
-                  @click="startCheckout(product)"
-                >
+                <button class="catalog-buy" type="button" aria-haspopup="dialog" :disabled="!isProductPurchasable(product)" @click="startCheckout(product)">
                   {{ isProductPurchasable(product) ? t('store.buyNow') : t('store.soldOut') }}
+                  <Icon v-if="isProductPurchasable(product)" name="arrowRight" size="sm" />
                 </button>
-              </div>
+              </footer>
             </div>
           </article>
         </div>
       </template>
 
-      <section v-else class="overflow-hidden rounded-lg border border-gray-200 bg-white dark:border-dark-700 dark:bg-dark-900">
+      <section v-else class="catalog-history">
         <div class="flex items-center justify-between gap-4 border-b border-gray-100 px-5 py-4 dark:border-dark-700">
-          <div>
-            <h2 class="text-lg font-semibold text-gray-900 dark:text-white">我的购买记录</h2>
-            <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">兑换码和文件会一直保留在这里，关闭交付弹窗后仍可查看。</p>
-          </div>
-          <button type="button" class="btn btn-secondary btn-sm" :disabled="ordersLoading" @click="loadOrders">
-            {{ ordersLoading ? '刷新中' : '刷新' }}
+          <span>{{ t('store.history') }} · {{ orderTotal }}</span>
+          <button v-if="!preview" type="button" class="btn btn-secondary btn-sm" :disabled="ordersLoading" @click="loadOrders">
+            <Icon name="refresh" size="sm" />{{ ordersLoading ? t('common.loading') : t('common.refresh') }}
           </button>
         </div>
-
         <div v-if="ordersLoading" class="flex justify-center py-14">
           <div class="h-7 w-7 animate-spin rounded-full border-4 border-primary-500 border-t-transparent"></div>
         </div>
@@ -216,7 +166,7 @@
             </div>
 
             <DeliveredFilesList
-              v-if="order.delivered_files.length > 0"
+              v-if="!preview && order.delivered_files.length > 0"
               class="mt-4"
               :order-id="order.id"
               :files="order.delivered_files"
@@ -231,212 +181,199 @@
       </section>
     </div>
 
-    <Teleport to="body">
-      <Transition name="modal">
-        <div v-if="checkoutProduct" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" @click.self="closeCheckout">
-          <div class="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-dark-900">
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ checkoutProduct.name }}</h2>
-                <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">{{ t('store.checkoutTitle') }}</p>
-              </div>
-              <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-800" @click="closeCheckout">
-                <span class="sr-only">{{ t('common.close') }}</span>
-                x
-              </button>
-            </div>
+    <BaseDialog :show="!!checkoutProduct" :title="t('store.details')" close-on-click-outside @close="closeCheckout">
+      <div v-if="checkoutProduct" class="catalog-dialog">
+        <StoreCover :product="checkoutProduct" :category="checkoutProduct.category?.name || categoryName(checkoutProduct.category_id)"
+          :caption="preview?.caption(checkoutProduct.id)" />
+        <div>
+          <div class="catalog-heading">
+            <h2>{{ checkoutProduct.name }}</h2>
+            <span class="catalog-stock">{{ stockBadgeText(checkoutProduct) }}</span>
+          </div>
+          <p class="catalog-full-description">{{ productDescriptionPreview(checkoutProduct) }}</p>
+        </div>
+        <div v-if="preview" class="catalog-demo"><Icon name="infoCircle" size="sm" />{{ preview.notice }}</div>
+        <div v-if="isProductPurchasable(checkoutProduct)" class="catalog-quantity">
+          <div>
+            <label for="store-quantity">{{ t('store.quantity') }}</label>
+            <p v-if="checkoutMinQuantity !== checkoutMaxQuantity">
+              {{ t('store.quantities', { min: checkoutMinQuantity, max: checkoutMaxQuantity }) }}
+            </p>
+          </div>
+          <div class="catalog-stepper">
+            <button type="button" :aria-label="t('store.decrease')" :disabled="quantity <= checkoutMinQuantity" @click="quantity--">−</button>
+            <input id="store-quantity" v-model.number="quantity" type="number" inputmode="numeric" :min="checkoutMinQuantity" :max="checkoutMaxQuantity" />
+            <button type="button" :aria-label="t('store.increase')" :disabled="quantity >= checkoutMaxQuantity" @click="quantity++">+</button>
+          </div>
+        </div>
 
-            <div class="mt-5 space-y-4">
-              <div>
-                <label class="input-label">{{ t('store.quantity') }}</label>
-                <input v-model.number="quantity" type="number" :min="checkoutMinQuantity" :max="checkoutMaxQuantity" class="input" />
-              </div>
+        <div class="rounded-lg bg-gray-50 p-4 text-sm dark:bg-dark-800">
+          <div class="flex justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.unitPrice') }}</span>
+            <span class="font-medium text-gray-900 dark:text-white">¥{{ checkoutProduct.price.toFixed(2) }}</span>
+          </div>
+          <div class="mt-2 flex justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.totalAmount') }}</span>
+            <span class="text-lg font-bold text-primary-600 dark:text-primary-400">¥{{ checkoutAmount.toFixed(2) }}</span>
+          </div>
+          <div v-if="isCheckoutDrawProduct" class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawRewardRange') }}</span>
+            <span class="text-right font-medium text-gray-900 dark:text-white">
+              {{ drawRewardRangeText }}
+            </span>
+          </div>
+          <div v-if="isCheckoutLoadFactorCreditsProduct" class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.loadFactorCreditsAwarded') }}</span>
+            <span class="text-right font-medium text-emerald-600 dark:text-emerald-300">
+              +{{ checkoutLoadFactorCreditsAmount }}
+            </span>
+          </div>
+          <div v-if="isCheckoutDrawProduct" class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawProgress') }}</span>
+            <span class="text-right font-medium text-gray-900 dark:text-white">
+              {{ drawProgressText(checkoutProduct) }}
+            </span>
+          </div>
+          <div v-if="!preview && authStore.isAuthenticated && checkoutProduct.allow_balance_payment !== false" class="mt-2 flex justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('payment.currentBalance') }}</span>
+            <span class="font-medium text-gray-900 dark:text-white">${{ currentBalance.toFixed(2) }}</span>
+          </div>
+          <div v-if="!preview && authStore.isAuthenticated && checkoutProduct.allow_points_payment" class="mt-2 flex justify-between">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.currentPoints') }}</span>
+            <span class="font-medium text-gray-900 dark:text-white">{{ currentPoints.toFixed(10).replace(/\.?0+$/, '') || '0' }}</span>
+          </div>
+        </div>
 
-              <div class="rounded-lg bg-gray-50 p-4 text-sm dark:bg-dark-800">
-                <div class="flex justify-between">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.unitPrice') }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">¥{{ checkoutProduct.price.toFixed(2) }}</span>
-                </div>
-                <div class="mt-2 flex justify-between">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.totalAmount') }}</span>
-                  <span class="text-lg font-bold text-primary-600 dark:text-primary-400">¥{{ checkoutAmount.toFixed(2) }}</span>
-                </div>
-                <div v-if="isCheckoutDrawProduct" class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawRewardRange') }}</span>
-                  <span class="text-right font-medium text-gray-900 dark:text-white">
-                    {{ drawRewardRangeText }}
-                  </span>
-                </div>
-                <div v-if="isCheckoutLoadFactorCreditsProduct" class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.loadFactorCreditsAwarded') }}</span>
-                  <span class="text-right font-medium text-emerald-600 dark:text-emerald-300">
-                    +{{ checkoutLoadFactorCreditsAmount }}
-                  </span>
-                </div>
-                <div v-if="isCheckoutDrawProduct" class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawProgress') }}</span>
-                  <span class="text-right font-medium text-gray-900 dark:text-white">
-                    {{ drawProgressText(checkoutProduct) }}
-                  </span>
-                </div>
-                <div v-if="authStore.isAuthenticated && checkoutProduct.allow_balance_payment !== false" class="mt-2 flex justify-between">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('payment.currentBalance') }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">${{ currentBalance.toFixed(2) }}</span>
-                </div>
-                <div v-if="authStore.isAuthenticated && checkoutProduct.allow_points_payment" class="mt-2 flex justify-between">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.currentPoints') }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">{{ currentPoints.toFixed(10).replace(/\.?0+$/, '') || '0' }}</span>
-                </div>
-              </div>
-
-              <div>
-                <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
-                  {{ t('store.payMethod') }}
-                </label>
-                <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
-                  <button
-                    v-if="isBalancePaymentAllowed"
-                    type="button"
-                    class="store-pay-option"
-                    :class="{ 'store-pay-option-active': payMethod === 'balance' }"
-                    :disabled="!canPayByBalance"
-                    @click="payMethod = 'balance'"
-                  >
-                    <span class="font-semibold">{{ t('store.balancePay') }}</span>
-                    <span class="text-xs text-gray-500 dark:text-dark-400">{{ balancePayHint }}</span>
-                  </button>
-                  <button
-                    v-if="isPointsPaymentAllowed"
-                    type="button"
-                    class="store-pay-option"
-                    :class="{ 'store-pay-option-active': payMethod === 'points' }"
-                    :disabled="!canPayByPoints"
-                    @click="payMethod = 'points'"
-                  >
-                    <span class="font-semibold">{{ t('store.pointsPay') }}</span>
-                    <span class="text-xs text-gray-500 dark:text-dark-400">{{ pointsPayHint }}</span>
-                  </button>
-                  <button
-                    v-if="isPlatformPaymentAllowed"
-                    type="button"
-                    class="store-pay-option"
-                    :class="{ 'store-pay-option-active': payMethod === 'payment' }"
-                    :disabled="methodOptions.length === 0"
-                    @click="payMethod = 'payment'"
-                  >
-                    <span class="font-semibold">{{ t('store.gatewayPay') }}</span>
-                    <span class="text-xs text-gray-500 dark:text-dark-400">{{ t('store.gatewayPayHint') }}</span>
-                  </button>
-                </div>
-              </div>
-
-              <PaymentMethodSelector
-                v-if="payMethod === 'payment' && methodOptions.length > 0"
-                :methods="methodOptions"
-                :selected="selectedMethod"
-                @select="selectedMethod = $event"
-              />
-
+        <template v-if="!preview && isProductPurchasable(checkoutProduct)">
+          <div>
+            <label class="mb-2 block text-sm font-medium text-gray-700 dark:text-gray-300">
+              {{ t('store.payMethod') }}
+            </label>
+            <div class="grid grid-cols-1 gap-3 sm:grid-cols-3">
               <button
+                v-if="isBalancePaymentAllowed"
                 type="button"
-                class="btn btn-primary w-full min-h-[44px]"
-                :disabled="!canSubmitCheckout || submitting"
-                @click="submitCheckout"
+                class="catalog-pay"
+                :class="{ 'catalog-pay-active': payMethod === 'balance' }"
+                :disabled="!canPayByBalance"
+                @click="payMethod = 'balance'"
               >
-                {{ submitting ? t('common.processing') : t('store.confirmBuy') }}
+                <span class="font-semibold">{{ t('store.balancePay') }}</span>
+                <span class="text-xs text-gray-500 dark:text-dark-400">{{ balancePayHint }}</span>
+              </button>
+              <button
+                v-if="isPointsPaymentAllowed"
+                type="button"
+                class="catalog-pay"
+                :class="{ 'catalog-pay-active': payMethod === 'points' }"
+                :disabled="!canPayByPoints"
+                @click="payMethod = 'points'"
+              >
+                <span class="font-semibold">{{ t('store.pointsPay') }}</span>
+                <span class="text-xs text-gray-500 dark:text-dark-400">{{ pointsPayHint }}</span>
+              </button>
+              <button
+                v-if="isPlatformPaymentAllowed"
+                type="button"
+                class="catalog-pay"
+                :class="{ 'catalog-pay-active': payMethod === 'payment' }"
+                :disabled="methodOptions.length === 0"
+                @click="payMethod = 'payment'"
+              >
+                <span class="font-semibold">{{ t('store.gatewayPay') }}</span>
+                <span class="text-xs text-gray-500 dark:text-dark-400">{{ t('store.gatewayPayHint') }}</span>
               </button>
             </div>
           </div>
-        </div>
-      </Transition>
-    </Teleport>
 
-    <Teleport to="body">
-      <Transition name="modal">
-        <div v-if="completedOrder" class="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4" @click.self="closeCompletedOrder">
-          <div class="w-full max-w-lg rounded-lg bg-white p-5 shadow-xl dark:bg-dark-900">
-            <div class="flex items-start justify-between gap-3">
-              <div class="min-w-0">
-                <h2 class="text-lg font-semibold text-gray-900 dark:text-white">{{ t('store.purchaseSuccess') }}</h2>
-                <p class="mt-1 text-sm text-gray-500 dark:text-dark-400">
-                  {{ t('store.deliveryReady', { orderNo: completedOrder.order_no }) }}
-                </p>
-              </div>
-              <button type="button" class="rounded-lg p-2 text-gray-400 hover:bg-gray-100 dark:hover:bg-dark-800" @click="closeCompletedOrder">
-                <span class="sr-only">{{ t('common.close') }}</span>
-                x
-              </button>
-            </div>
+          <PaymentMethodSelector
+            v-if="payMethod === 'payment' && methodOptions.length > 0"
+            :methods="methodOptions"
+            :selected="selectedMethod"
+            @select="selectedMethod = $event"
+          />
+        </template>
+      </div>
+      <template #footer>
+        <button type="button" class="catalog-submit btn btn-primary w-full min-h-[44px]" :disabled="!canSubmitCheckout || submitting" @click="submitCheckout">
+          <template v-if="checkoutProduct && !isProductPurchasable(checkoutProduct)">{{ t('store.soldOut') }}</template>
+          <template v-else>{{ submitting ? t('common.processing') : preview?.buy || t('store.confirmBuy') }} · ¥{{ checkoutAmount.toFixed(2) }}</template>
+        </button>
+      </template>
+    </BaseDialog>
 
-            <div class="mt-5 space-y-4">
-              <div class="rounded-lg bg-gray-50 p-4 text-sm dark:bg-dark-800">
-                <div class="flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.product') }}</span>
-                  <span class="text-right font-medium text-gray-900 dark:text-white">{{ completedOrder.product_name }}</span>
-                </div>
-                <div class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.quantity') }}</span>
-                  <span class="font-medium text-gray-900 dark:text-white">{{ completedOrder.quantity }}</span>
-                </div>
-                <div v-if="completedOrder.draw_reward_amount !== null && completedOrder.draw_reward_amount !== undefined" class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawReward') }}</span>
-                  <span class="font-medium text-emerald-600 dark:text-emerald-300">
-                    {{ formatDrawReward(completedOrder) }}
-                  </span>
-                </div>
-                <div v-if="completedOrder.load_factor_credits_awarded > 0" class="mt-2 flex justify-between gap-3">
-                  <span class="text-gray-500 dark:text-dark-400">{{ t('store.loadFactorCreditsAwarded') }}</span>
-                  <span class="font-medium text-emerald-600 dark:text-emerald-300">
-                    +{{ completedOrder.load_factor_credits_awarded }}
-                  </span>
-                </div>
-              </div>
-
-              <div v-if="shouldShowDeliveredCards(completedOrder)">
-                <div class="mb-2 flex items-center justify-between gap-3">
-                  <label class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('store.deliveredCards') }}</label>
-                  <button
-                    v-if="completedOrder.delivered_cards.length > 0"
-                    type="button"
-                    class="btn btn-secondary btn-sm"
-                    @click="copyDeliveredCards"
-                  >
-                    {{ t('common.copy') }}
-                  </button>
-                </div>
-                <div v-if="completedOrder.delivered_cards.length > 0" class="max-h-72 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-800">
-                  <code
-                    v-for="(card, index) in completedOrder.delivered_cards"
-                    :key="index"
-                    class="block break-all rounded-md bg-white px-3 py-2 font-mono text-xs text-gray-900 dark:bg-dark-900 dark:text-dark-100"
-                  >
-                    {{ card }}
-                  </code>
-                </div>
-                <p v-else class="rounded-lg bg-gray-50 p-4 text-sm text-gray-500 dark:bg-dark-800 dark:text-dark-400">
-                  {{ t('store.deliveryPending') }}
-                </p>
-              </div>
-
-              <DeliveredFilesList
-                v-if="completedOrder.delivered_files.length > 0"
-                :order-id="completedOrder.id"
-                :files="completedOrder.delivered_files"
-              />
-
-              <button type="button" class="btn btn-primary w-full min-h-[44px]" @click="closeCompletedOrder">
-                {{ t('common.confirm') }}
-              </button>
-            </div>
+    <BaseDialog :show="!!completedOrder" :title="preview?.success || t('store.purchaseSuccess')" close-on-click-outside @close="closeCompletedOrder">
+      <div v-if="completedOrder" class="catalog-dialog">
+        <p v-if="preview" class="catalog-demo"><Icon name="infoCircle" size="sm" />{{ preview.delivered }}</p>
+        <p class="text-sm text-gray-500 dark:text-dark-400">
+          {{ t('store.deliveryReady', { orderNo: completedOrder.order_no }) }}
+        </p>
+        <div class="rounded-lg bg-gray-50 p-4 text-sm dark:bg-dark-800">
+          <div class="flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.product') }}</span>
+            <span class="text-right font-medium text-gray-900 dark:text-white">{{ completedOrder.product_name }}</span>
+          </div>
+          <div class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.quantity') }}</span>
+            <span class="font-medium text-gray-900 dark:text-white">{{ completedOrder.quantity }}</span>
+          </div>
+          <div v-if="completedOrder.draw_reward_amount !== null && completedOrder.draw_reward_amount !== undefined" class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.drawReward') }}</span>
+            <span class="font-medium text-emerald-600 dark:text-emerald-300">
+              {{ formatDrawReward(completedOrder) }}
+            </span>
+          </div>
+          <div v-if="completedOrder.load_factor_credits_awarded > 0" class="mt-2 flex justify-between gap-3">
+            <span class="text-gray-500 dark:text-dark-400">{{ t('store.loadFactorCreditsAwarded') }}</span>
+            <span class="font-medium text-emerald-600 dark:text-emerald-300">
+              +{{ completedOrder.load_factor_credits_awarded }}
+            </span>
           </div>
         </div>
-      </Transition>
-    </Teleport>
+
+        <div v-if="shouldShowDeliveredCards(completedOrder)">
+          <div class="mb-2 flex items-center justify-between gap-3">
+            <label class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('store.deliveredCards') }}</label>
+            <button
+              v-if="completedOrder.delivered_cards.length > 0"
+              type="button"
+              class="btn btn-secondary btn-sm"
+              @click="copyDeliveredCards"
+            >
+              {{ t('common.copy') }}
+            </button>
+          </div>
+          <div v-if="completedOrder.delivered_cards.length > 0" class="max-h-72 space-y-2 overflow-y-auto rounded-lg border border-gray-200 bg-gray-50 p-3 dark:border-dark-700 dark:bg-dark-800">
+            <code
+              v-for="(card, index) in completedOrder.delivered_cards"
+              :key="index"
+              class="block break-all rounded-md bg-white px-3 py-2 font-mono text-xs text-gray-900 dark:bg-dark-900 dark:text-dark-100"
+            >
+              {{ card }}
+            </code>
+          </div>
+          <p v-else class="rounded-lg bg-gray-50 p-4 text-sm text-gray-500 dark:bg-dark-800 dark:text-dark-400">
+            {{ t('store.deliveryPending') }}
+          </p>
+        </div>
+
+        <DeliveredFilesList
+          v-if="!preview && completedOrder.delivered_files.length > 0"
+          :order-id="completedOrder.id"
+          :files="completedOrder.delivered_files"
+        />
+      </div>
+      <template #footer>
+        <button type="button" class="btn btn-primary w-full min-h-[44px]" @click="closeCompletedOrder">
+          {{ t('common.confirm') }}
+        </button>
+      </template>
+    </BaseDialog>
   </UserWorkspaceLayout>
 </template>
 
 <script setup lang="ts">
-import { computed, onMounted, ref } from 'vue'
+import { computed, onMounted, ref, shallowRef } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useRouter } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
@@ -446,6 +383,11 @@ import { storeAPI } from '@/api/store'
 import { extractI18nErrorMessage } from '@/utils/apiError'
 import { useClipboard } from '@/composables/useClipboard'
 import { isMobileDevice } from '@/utils/device'
+import BaseDialog from '@/components/common/BaseDialog.vue'
+import Icon from '@/components/icons/Icon.vue'
+import StoreCover from '@/components/store/StoreCover.vue'
+import { localPreview } from '@/components/studio/preview'
+import type { createStorePreview } from '@/components/store/storePreview'
 import UserWorkspaceLayout from '@/components/layout/UserWorkspaceLayout.vue'
 import DeliveredFilesList from '@/components/store/DeliveredFilesList.vue'
 import PaymentMethodSelector from '@/components/payment/PaymentMethodSelector.vue'
@@ -463,6 +405,9 @@ const authStore = useAuthStore()
 const appStore = useAppStore()
 const { copyToClipboard } = useClipboard()
 
+const preview = shallowRef<ReturnType<typeof createStorePreview> | null>(null)
+const query = ref('')
+const sort = ref<'default' | 'asc' | 'desc'>('default')
 const loading = ref(true)
 const submitting = ref(false)
 const categories = ref<StoreCategory[]>([])
@@ -484,10 +429,25 @@ const activeShopOrderId = ref(0)
 const checkoutIdempotencyKey = ref('')
 
 const activeCategories = computed(() => categories.value.filter(category => category.enabled))
-const filteredProducts = computed(() => products.value.filter((product) =>
-  product.enabled && (selectedCategoryId.value === 0 || product.category_id === selectedCategoryId.value),
-))
-const totalStock = computed(() => products.value.reduce((sum, product) => sum + (product.stock_unlimited ? 0 : Math.max(0, product.stock)), 0))
+const enabledProducts = computed(() => products.value.filter(product => product.enabled))
+const filteredProducts = computed(() => {
+  const search = query.value.trim().toLowerCase()
+  const matches = enabledProducts.value.filter(product =>
+    (!selectedCategoryId.value || product.category_id === selectedCategoryId.value)
+    && (!search || [product.name, product.description, product.category?.name || categoryName(product.category_id)]
+      .some(field => field?.toLowerCase().includes(search))),
+  )
+  if (sort.value === 'asc') matches.sort((a, b) => a.price - b.price)
+  if (sort.value === 'desc') matches.sort((a, b) => b.price - a.price)
+  return matches
+})
+
+function resetFilters() {
+  query.value = ''
+  selectedCategoryId.value = 0
+}
+
+const totalStock = computed(() => enabledProducts.value.reduce((sum, product) => sum + (product.stock_unlimited ? 0 : Math.max(0, product.stock)), 0))
 const currentBalance = computed(() => Number(authStore.user?.balance || 0))
 const currentPoints = computed(() => Number(authStore.user?.points_balance || 0))
 const checkoutMinQuantity = computed(() => Math.max(1, checkoutProduct.value?.min_purchase || 1))
@@ -538,7 +498,9 @@ const balancePayHint = computed(() => {
 })
 const pointsPayHint = computed(() => canPayByPoints.value ? t('store.pointsEnough') : t('store.pointsNotEnough'))
 const canSubmitCheckout = computed(() => {
-  if (!checkoutProduct.value || quantity.value < checkoutMinQuantity.value || quantity.value > checkoutMaxQuantity.value) return false
+  if (!checkoutProduct.value || !isProductPurchasable(checkoutProduct.value)) return false
+  if (!Number.isInteger(quantity.value) || quantity.value < checkoutMinQuantity.value || quantity.value > checkoutMaxQuantity.value) return false
+  if (preview.value) return true
   if (payMethod.value === 'balance') return canPayByBalance.value
   if (payMethod.value === 'points') return canPayByPoints.value
   return isPlatformPaymentAllowed.value && !!selectedMethod.value && amountFitsMethod(checkoutAmount.value, selectedMethod.value)
@@ -626,6 +588,7 @@ function isProductPurchasable(product: StoreProduct): boolean {
 
 function stockBadgeText(product: StoreProduct): string {
   if (isLoadFactorCreditsProduct(product)) return t('store.loadFactorCreditsProductBadge')
+  if (product.product_type === 'points_draw') return t('store.pointsDrawBadge')
   if (isDrawProduct(product)) return t('store.drawProductBadge')
   return t('store.stock', { count: product.stock })
 }
@@ -699,6 +662,11 @@ function createCheckoutIdempotencyKey(): string {
 }
 
 async function startCheckout(product: StoreProduct) {
+  if (preview.value || !isProductPurchasable(product)) {
+    checkoutProduct.value = product
+    quantity.value = checkoutMinQuantity.value
+    return
+  }
   if (!authStore.isAuthenticated) {
     router.push({ path: '/login', query: { redirect: '/store' } })
     return
@@ -762,7 +730,7 @@ function completedOrderSummary(order: StoreOrder): string {
 }
 
 async function loadOrders() {
-  if (!authStore.isAuthenticated || ordersLoading.value) return
+  if (preview.value || !authStore.isAuthenticated || ordersLoading.value) return
   ordersLoading.value = true
   try {
     const { data } = await storeAPI.getOrders({ page: 1, page_size: 50 })
@@ -792,6 +760,14 @@ async function copyDeliveredCards() {
 
 async function submitCheckout() {
   if (!checkoutProduct.value || !canSubmitCheckout.value || submitting.value) return
+  if (preview.value) {
+    const order = preview.value.purchase(checkoutProduct.value, quantity.value)
+    orders.value.unshift(order)
+    orderTotal.value = orders.value.length
+    closeCheckout()
+    showCompletedOrder(order)
+    return
+  }
   submitting.value = true
   try {
     const orderResponse = await storeAPI.createOrder({
@@ -941,6 +917,17 @@ function handlePaymentSettled(outcome: string) {
 
 async function loadStore() {
   const [categoriesResp, productsResp] = await Promise.all([storeAPI.getCategories(), storeAPI.getProducts()])
+  // A failed request or selling the last item must never switch a live session into preview.
+  if (import.meta.env.DEV && localPreview && loading.value && productsResp.data.items.length === 0 && !productsResp.data.total) {
+    const { createStorePreview } = await import('@/components/store/storePreview')
+    const demo = createStorePreview()
+    preview.value = demo
+    categories.value = demo.categories
+    products.value = demo.products
+    orders.value = demo.orders
+    orderTotal.value = demo.orders.length
+    return
+  }
   categories.value = categoriesResp.data || []
   products.value = productsResp.data.items || []
   if (authStore.isAuthenticated) {
@@ -991,187 +978,122 @@ onMounted(async () => {
 </script>
 
 <style scoped>
-.store-filter {
-  min-height: 2.75rem;
-  flex: 0 0 auto;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(229 231 235);
-  background: white;
-  padding: 0 1rem;
-  font-size: 0.875rem;
-  font-weight: 600;
-  color: rgb(75 85 99);
+.store-page {
+  container-type:inline-size;
+  --store-panel:var(--ui-surface,#121721);
+  --store-line:var(--ui-line-light,#283143);
+  --store-muted:var(--ui-quiet,#a6b1c7);
+  --store-text:var(--ui-ink-light,#f2f5ff);
 }
-
-.store-section-tab {
-  min-height: 2.5rem;
-  display: inline-flex;
-  align-items: center;
-  gap: 0.5rem;
-  border-radius: 0.375rem;
-  padding: 0 0.875rem;
-  color: rgb(75 85 99);
-  font-size: 0.875rem;
-  font-weight: 600;
+.catalog-head, .catalog-title, .catalog-meta, .catalog-meta span, .catalog-switch,
+.catalog-toolbar, .catalog-filters, .store-filter, .catalog-search, .catalog-tools,
+.catalog-buy, .catalog-price, .catalog-heading, .catalog-stock, .catalog-body footer, .catalog-reward,
+.catalog-demo, .catalog-quantity, .catalog-stepper { display:flex; align-items:center }
+.catalog-head, .catalog-toolbar, .catalog-heading, .catalog-body footer, .catalog-reward, .catalog-quantity { justify-content:space-between }
+.catalog-head { gap:14px; flex-wrap:wrap; margin-bottom:22px; padding-top:3px }
+.catalog-title { gap:12px; flex-wrap:wrap }
+.catalog-title h1 { color:var(--store-text); font-size:clamp(23px,2vw,29px); font-weight:650; line-height:1.4; letter-spacing:-.03em }
+.catalog-demo { gap:6px; width:fit-content; padding:4px 9px; border:1px solid var(--ui-stroke,#375076); color:var(--ui-link,#bbd3ff); background:var(--ui-selection,#192942); font-size:12px; line-height:1.5; border-radius:7px }
+.catalog-demo svg, .catalog-search svg { flex:none }
+.catalog-meta { flex-wrap:wrap; margin-top:7px; font-size:13px; color:var(--store-muted); row-gap:4px }
+.catalog-meta span { gap:6px }
+.catalog-meta span + span::before { content:''; width:3px; height:3px; background:#58667c; border-radius:50%; margin:0 6px 0 12px }
+.catalog-meta svg { color:var(--ui-good,#7ce1d2) }
+.catalog-switch, .catalog-search, .catalog-sort select {
+  background:var(--store-panel);
+  border:1px solid var(--store-line);
+  border-radius:10px;
+  color:var(--ui-secondary,#c9d3e8);
+  font-size:13px;
 }
-
-.store-section-tab-active {
-  background: rgb(239 246 255);
-  color: rgb(29 78 216);
-}
-
-.store-section-count {
-  min-width: 1.25rem;
-  border-radius: 999px;
-  background: rgb(229 231 235);
-  padding: 0.125rem 0.375rem;
-  text-align: center;
-  font-size: 0.6875rem;
-}
-
-.store-order-status {
-  border-radius: 0.25rem;
-  background: rgb(243 244 246);
-  padding: 0.2rem 0.45rem;
-  color: rgb(75 85 99);
-  font-size: 0.75rem;
-  font-weight: 600;
-}
-
-.store-order-status--completed {
-  background: rgb(220 252 231);
-  color: rgb(21 128 61);
-}
-
-.store-order-status--pending,
-.store-order-status--paid {
-  background: rgb(254 249 195);
-  color: rgb(161 98 7);
-}
-
-.store-order-status--failed,
-.store-order-status--cancelled {
-  background: rgb(254 226 226);
-  color: rgb(185 28 28);
-}
-
-.dark .store-filter {
-  border-color: rgb(55 65 81);
-  background: rgb(17 24 39);
-  color: rgb(209 213 219);
-}
-
-.store-filter-active {
-  border-color: rgb(59 130 246);
-  background: rgb(239 246 255);
-  color: rgb(29 78 216);
-}
-
-.dark .store-filter-active {
-  border-color: rgb(96 165 250);
-  background: rgba(30, 64, 175, 0.35);
-  color: rgb(147 197 253);
-}
-
+.catalog-switch { min-height:40px; gap:9px; padding:0 13px; font-weight:500 }
+.catalog-switch span { min-width:21px; padding:1px 6px; border-radius:6px; color:var(--ui-link,#adc6ff); background:var(--ui-selection,#26344e); font-size:12px }
+.catalog-switch:hover, .store-filter:hover { color:var(--ui-link,white); background:var(--ui-hover,#20293c) }
+.catalog-toolbar { flex-wrap:wrap; gap:12px; margin:0 0 18px; border-top:1px solid var(--ui-line-light,#242c3b); padding-top:18px }
+.catalog-filters { gap:4px; flex-wrap:wrap; min-width:0 }
+.store-filter { justify-content:center; min-height:37px; border-radius:9px; padding:0 13px; gap:7px; font-size:14px; font-weight:500; color:var(--store-muted); border:1px solid transparent; overflow-wrap:anywhere }
+.store-filter[aria-pressed="true"] { background:var(--ui-selection,#202f4e); border-color:var(--ui-stroke,#364d7b); color:var(--ui-link,#c0d4ff) }
+.catalog-tools { gap:9px; min-width:0 }
+.catalog-search { min-width:0; flex:1 1 204px; padding:0 11px; gap:9px; color:var(--ui-quiet,#8c9ab4) }
+.catalog-search:focus-within, .catalog-sort select:focus-visible { border-color:var(--ui-focus,#7596e1) }
+.catalog-search input { background:none; padding:0; font-size:13px; border:0; min-width:0; width:100%; color:var(--store-text); height:35px; outline:none; box-shadow:none }
+.catalog-search input::placeholder { color:var(--ui-quiet,#95a1b9) }
+.catalog-sort { position:relative; flex:none }
+.catalog-sort select { appearance:none; cursor:pointer; height:37px; padding:0 32px 0 12px }
+.catalog-sort svg { position:absolute; top:50%; transform:translateY(-50%); right:10px; pointer-events:none; color:var(--store-muted) }
+.catalog-empty, .catalog-history { border:1px solid var(--store-line); background:var(--store-panel); border-radius:16px; overflow-wrap:anywhere }
+.catalog-empty { display:grid; justify-items:center; gap:12px; padding:64px 16px; color:var(--store-muted) }
+.catalog-empty button { color:var(--ui-link,#acc7ff); padding:8px }
+.catalog-grid { display:grid; grid-template-columns:repeat(4,minmax(0,1fr)); gap:clamp(14px,1.35cqw,21px) }
 .store-product-card {
-  display: flex;
-  min-width: 0;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(229 231 235);
-  background: white;
-  padding: 1rem;
+  min-width:0;
+  background:var(--store-panel);
+  display:flex;
+  flex-direction:column;
+  border-radius:16px;
+  overflow:hidden;
+  position:relative;
+  border:1px solid var(--store-line);
+  transition:border-color .2s ease, background .2s ease;
 }
-
-.dark .store-product-card {
-  border-color: rgb(55 65 81);
-  background: rgb(17 24 39);
+.store-product-card:hover, .store-product-card:focus-within { background:var(--ui-hover,#171d2a); border-color:var(--ui-focus,#485e89) }
+.store-product-card:focus-within { outline:2px solid var(--ui-focus,#99b8ff); outline-offset:2px }
+.store-product-card.unavailable > .cover { filter:grayscale(.6) brightness(.75) }
+.catalog-body { flex:1; display:flex; flex-direction:column; padding:clamp(15px,1.35cqw,21px) }
+.catalog-heading { gap:10px; align-items:baseline }
+.catalog-heading h2 { font-size:17px; font-weight:600; line-height:1.45; color:var(--ui-ink-light,#f0f4ff); overflow-wrap:anywhere; min-width:0 }
+.catalog-details { text-align:left; overflow-wrap:anywhere }
+.catalog-details::after { content:''; position:absolute; inset:0; z-index:1 }
+.catalog-stock { flex:none; gap:6px; color:var(--ui-secondary,#b1bed4); font-size:12px }
+.catalog-stock::before { content:''; width:6px; height:6px; border-radius:50%; background:var(--ui-good,#6fdbc4) }
+.unavailable .catalog-stock::before { background:#909cb0 }
+.catalog-description { margin:8px 0 15px; color:var(--store-muted); font-size:13px; line-height:1.65; min-height:3.3em; display:-webkit-box; -webkit-box-orient:vertical; -webkit-line-clamp:2; overflow:hidden; overflow-wrap:anywhere }
+.catalog-reward { gap:6px; background:var(--ui-subtle,#1b2637); border-radius:8px; padding:7px 10px; margin-bottom:12px; font-size:12px; color:var(--ui-secondary,#bdc9dc) }
+.catalog-reward strong { color:var(--ui-good,#85e4dc); font-weight:600 }
+.catalog-body footer { margin-top:auto; padding-top:13px; border-top:1px solid var(--ui-line-light,#262f40); gap:8px }
+.catalog-price { align-items:baseline; flex-wrap:wrap; gap:1px 7px; min-width:0; line-height:1.3 }
+.catalog-price strong { font-size:24px; letter-spacing:-.03em; font-weight:650; color:var(--ui-ink-light,#f6f8ff); overflow-wrap:anywhere }
+.catalog-price small { font-size:16px; margin-right:2px }
+.catalog-price del { color:var(--ui-quiet,#94a1b9); font-size:12px }
+.catalog-buy { position:relative; z-index:2; flex:none; justify-content:center; min-height:38px; border-radius:10px; background:var(--ui-primary,#abc0ff); font-size:14px; font-weight:600; padding:0 15px; gap:7px; color:var(--ui-on-primary,#101935) }
+.catalog-buy:hover:enabled { background:var(--ui-primary-active,#c3d3ff) }
+.catalog-buy:disabled { background:var(--ui-muted-control,#2e394e); color:var(--ui-disabled-ink,#e1e9fb) }
+.store-order-status { font-size:12px; font-weight:500; border-radius:6px; padding:3px 8px; background:var(--ui-subtle,#293348); color:var(--ui-secondary,#b7c5df) }
+.store-order-status--completed { background:var(--ui-good-tint,#15332f); color:var(--ui-good,#7de0c2) }
+.store-order-status--pending, .store-order-status--paid { background:var(--ui-warning-tint,#382e1b); color:var(--ui-warning,#f5cd81) }
+.store-order-status--failed, .store-order-status--cancelled { background:var(--ui-danger-tint,#39242f); color:var(--ui-danger,#ffabbc) }
+.catalog-dialog { display:grid; grid-template-columns:minmax(0,1fr); gap:16px; color:var(--ui-ink-light,#dae4f9); font-size:14px; overflow-wrap:anywhere }
+.catalog-dialog .cover { border-radius:12px }
+.catalog-dialog .catalog-demo { padding:9px 12px; width:100%; gap:8px; font-size:13px }
+.catalog-full-description { margin-top:6px; white-space:pre-wrap; color:var(--ui-secondary,#a9b5cd); line-height:1.65 }
+.catalog-quantity { gap:12px; flex-wrap:wrap }
+.catalog-quantity p { font-size:12px; margin-top:3px; color:var(--ui-quiet,#9daac2) }
+.catalog-stepper { border-radius:10px; overflow:hidden; background:var(--ui-subtle,#1a2130); border:1px solid var(--ui-line-light,#323d53) }
+.catalog-stepper button { width:38px; height:38px; color:var(--ui-link,#becfff); font-size:18px }
+.catalog-stepper button:disabled, .catalog-pay:disabled { cursor:not-allowed; opacity:.48 }
+.catalog-stepper button:hover:enabled { background:var(--ui-hover,#283553) }
+.catalog-stepper input { width:58px; height:38px; background:var(--ui-surface,#101722); border:none; padding:0; font-size:15px; text-align:center; appearance:textfield }
+.catalog-stepper input::-webkit-inner-spin-button, .catalog-stepper input::-webkit-outer-spin-button { appearance:none }
+.catalog-stepper :focus-visible { outline:2px solid var(--ui-focus,#a8c3ff); outline-offset:-2px }
+.catalog-pay { text-align:left; display:flex; flex-direction:column; gap:4px; border-radius:10px; border:1px solid var(--ui-line-light,#303c54); background:var(--ui-subtle,#171e2b); padding:12px }
+.catalog-pay-active { background:var(--ui-selection,#203151); border-color:var(--ui-focus,#88a7ed); color:var(--ui-link,#c5d9ff) }
+@container (max-width:1119px) {
+  .catalog-grid { grid-template-columns:repeat(3,minmax(0,1fr)) }
 }
-
-.store-description {
-  position: relative;
-  margin-top: 0.75rem;
-  outline: none;
+@container (max-width:839px) {
+  .catalog-grid { grid-template-columns:repeat(2,minmax(0,1fr)) }
+  .catalog-tools { width:100% }
 }
-
-.store-description-interactive {
-  cursor: help;
-}
-
-.store-description-interactive:focus-visible {
-  border-radius: 0.375rem;
-  box-shadow: 0 0 0 2px rgb(59 130 246 / 0.45);
-}
-
-.store-description-popover {
-  position: absolute;
-  left: 0;
-  right: 0;
-  bottom: 100%;
-  z-index: 30;
-  max-height: 14rem;
-  overflow-y: auto;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(209 213 219);
-  background: rgb(17 24 39);
-  padding: 0.75rem;
-  color: white;
-  font-size: 0.875rem;
-  line-height: 1.5;
-  opacity: 0;
-  pointer-events: none;
-  transform: translateY(0.25rem);
-  visibility: hidden;
-  white-space: pre-wrap;
-  overflow-wrap: anywhere;
-  box-shadow: 0 18px 35px rgb(15 23 42 / 0.22);
-  transition: opacity 150ms ease, transform 150ms ease, visibility 150ms ease;
-}
-
-.dark .store-description-popover {
-  border-color: rgb(75 85 99);
-  background: rgb(31 41 55);
-  box-shadow: 0 18px 35px rgb(0 0 0 / 0.4);
-}
-
-.store-description:hover .store-description-popover,
-.store-description:focus .store-description-popover {
-  opacity: 1;
-  pointer-events: auto;
-  transform: translateY(0);
-  visibility: visible;
-}
-
-.store-pay-option {
-  min-height: 4rem;
-  display: flex;
-  flex-direction: column;
-  align-items: flex-start;
-  justify-content: center;
-  gap: 0.25rem;
-  border-radius: 0.5rem;
-  border: 1px solid rgb(209 213 219);
-  background: white;
-  padding: 0.75rem;
-  text-align: left;
-}
-
-.dark .store-pay-option {
-  border-color: rgb(75 85 99);
-  background: rgb(31 41 55);
-}
-
-.store-pay-option:disabled {
-  cursor: not-allowed;
-  opacity: 0.55;
-}
-
-.store-pay-option-active {
-  border-color: rgb(59 130 246);
-  background: rgb(239 246 255);
-}
-
-.dark .store-pay-option-active {
-  border-color: rgb(96 165 250);
-  background: rgba(30, 64, 175, 0.35);
+@container (max-width:559px) {
+  .catalog-grid { grid-template-columns:minmax(0,1fr) }
+  .catalog-head { margin-bottom:14px; gap:12px }
+  .catalog-meta { font-size:12px }
+  .catalog-switch { min-height:36px; font-size:12px }
+  .catalog-toolbar { padding-top:12px; margin-bottom:14px }
+  .catalog-filters { flex-wrap:wrap; width:100%; padding:2px 0 4px }
+  .store-filter { flex:none; font-size:13px; padding:0 10px }
+  .catalog-body { padding:17px }
+  .catalog-heading h2 { font-size:17px }
+  .catalog-buy { min-height:42px; padding-inline:20px }
 }
 </style>

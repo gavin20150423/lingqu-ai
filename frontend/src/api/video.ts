@@ -12,7 +12,8 @@ export interface VideoModel {
   id: string
   object: 'model'
   owned_by: string
-  capability_source?: 'native' | 'openai_sora' | 'mixed' | string
+  capability_source?: 'openai_sora' | 'mixed' | string
+  supports_uploads?: boolean
   resolutions: string[]
   default_resolution?: string
   default_duration?: number
@@ -52,6 +53,7 @@ export interface VideoGuidances {
 export interface CreateVideoRequest {
   model: string
   prompt: string
+  max_amount?: number
   resolution?: string
   duration?: number
   aspect_ratio?: string
@@ -125,15 +127,14 @@ function videoHeaders(apiKey: string, extra?: HeadersInit): Headers {
 }
 
 async function parseVideoError(response: Response): Promise<VideoAPIError> {
-  let message = `请求失败（HTTP ${response.status}）`
+  const message = '视频请求未完成，请检查任务状态后再试。'
   let code = ''
   try {
     const payload = await response.json() as {
-      error?: { message?: string; code?: string }
-      message?: string
+      error?: { code?: string }
       code?: string
     }
-    message = payload.error?.message || payload.message || message
+    // UI error messages are derived locally from the status and public code.
     code = payload.error?.code || payload.code || ''
   } catch {
     // Upstream error pages are intentionally not exposed to the user.
@@ -159,17 +160,19 @@ export async function uploadVideoMedia(
   apiKey: string,
   file: File,
   signal?: AbortSignal,
+  model?: string,
+  bindMediaID?: string,
 ): Promise<UploadedVideoMedia> {
   const form = new FormData()
   form.append('file', file, file.name)
-  // CTMOAI's media gateway requires an explicit media collection type. The
-  // native gateway ignores this field, so keeping it on every upload keeps
-  // both protocols compatible for browser and API clients.
   const mediaType = file.type.startsWith('video/')
     ? 'videos'
     : file.type.startsWith('audio/') ? 'audios' : 'images'
   form.append('type', mediaType)
-  return videoRequest<UploadedVideoMedia>(apiKey, '/v1/videos/uploads', {
+  const params = new URLSearchParams()
+  if (model) params.set('model', model)
+  if (bindMediaID) params.set('bind_media_id', bindMediaID)
+  return videoRequest<UploadedVideoMedia>(apiKey, '/v1/videos/uploads' + (params.size ? '?' + params : ''), {
     method: 'POST',
     body: form,
     signal,

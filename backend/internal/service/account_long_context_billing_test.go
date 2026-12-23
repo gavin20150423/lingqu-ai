@@ -162,6 +162,22 @@ func TestAdminServiceUpdateAccountPreservesOpenAILongContextBillingOptOutWhenOmi
 	require.Equal(t, false, account.Extra[openAILongContextBillingEnabledKey])
 }
 
+func TestAdminServiceUpdateAccountPreservesPriceCenterFlag(t *testing.T) {
+	repo := &longContextBillingRepoStub{account: &Account{
+		ID:       1,
+		Platform: PlatformOpenAI,
+		Type:     AccountTypeOAuth,
+		Extra:    map[string]any{openAILongContextBillingEnabledKey: true},
+	}}
+	svc := &adminServiceImpl{accountRepo: repo}
+	updated, err := svc.UpdateAccount(context.Background(), 1, &UpdateAccountInput{
+		Extra: map[string]any{"other_setting": true},
+	})
+	require.NoError(t, err)
+	require.Equal(t, true, updated.Extra[openAILongContextBillingEnabledKey])
+	require.Equal(t, true, updated.Extra["other_setting"])
+}
+
 func TestAdminServiceUpdateAccountAllowsExplicitCodexImportOptIn(t *testing.T) {
 	repo := &longContextBillingRepoStub{account: &Account{
 		ID:          1,

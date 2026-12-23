@@ -290,6 +290,13 @@ const (
 	deepseekProOffPeakInputPrice    = 6.6e-7  // $0.66 per MTok (cache miss)
 	deepseekProOffPeakOutputPrice   = 1.98e-6 // $1.98 per MTok
 	deepseekProOffPeakCacheRead     = 2.2e-8  // $0.022 per MTok (cache hit)
+	deepseekPeakMultiplier          = 2.0
+)
+
+// 实收与模型广场共用北京时间的工作日高峰窗口。
+var (
+	deepseekPricingLocation = time.FixedZone("Asia/Shanghai", 8*3600)
+	deepseekPeakHours       = [...]struct{ start, end int }{{9, 12}, {14, 18}}
 )
 
 // isDeepSeekModel 判断模型名是否为 DeepSeek 模型（大小写不敏感）。
@@ -307,14 +314,15 @@ func isDeepSeekModel(model string) bool {
 // 01:00–04:00 与 06:00–10:00 UTC（半开区间），仅工作日；
 // 周末（北京时间周六/周日）全天低谷。北京时间用固定 +8 偏移（无夏令时）。
 func deepseekPeakMultiplierAt(now time.Time) float64 {
-	beijing := now.In(time.FixedZone("Asia/Shanghai", 8*3600))
+	beijing := now.In(deepseekPricingLocation)
 	switch beijing.Weekday() {
 	case time.Saturday, time.Sunday:
 		return 1.0
 	}
-	switch h := now.UTC().Hour(); {
-	case h >= 1 && h < 4, h >= 6 && h < 10:
-		return 2.0
+	for _, period := range deepseekPeakHours {
+		if h := beijing.Hour(); h >= period.start && h < period.end {
+			return deepseekPeakMultiplier
+		}
 	}
 	return 1.0
 }
@@ -1873,7 +1881,7 @@ type CostInput struct {
 	UsageUnits                float64 // 音频等连续计量单位（分钟/小时/百万字符）
 	SizeTier                  string  // 按次/图片模式的层级标签（"1K","2K","4K","HD" 等）
 	RateMultiplier            float64
-	PricingAt                 time.Time             // 渠道分时定价使用的计费时刻
+	PricingAt                 time.Time             // 渠道分时和模型默认峰谷价使用的请求时刻
 	ServiceTier               string                // "priority","flex","" 等
 	ReasoningEffort           string                // 最终转发的推理等级，按匹配定价中配置的等级倍率计费
 	Resolver                  *ModelPricingResolver // 定价解析器
@@ -1887,18 +1895,20 @@ type CostInput struct {
 // 使用 ModelPricingResolver 解析定价，然后根据 BillingMode 分发计算。
 func (s *BillingService) CalculateCostUnified(input CostInput) (*CostBreakdown, error) {
 	if input.Resolver == nil {
-		// 无 Resolver，回退到旧路径
-		applyLongContextBilling := true
-		if input.LongContextBillingEnabled != nil {
-			applyLongContextBilling = *input.LongContextBillingEnabled
+		// 无渠道解析器时仍复用 token 计费策略，避免默认 DeepSeek 价漏算高峰。
+		// 调用方已传入的价卡继续优先，不能被目录价覆盖。
+		input.Resolver = NewModelPricingResolver(nil, s)
+		if input.Resolved == nil {
+			pricing, err := s.getModelPricingAt(input.Model, input.PricingAt)
+			if err != nil {
+				return nil, err
+			}
+			return s.calculateTokenCost(&ResolvedPricing{
+				BasePricing:               pricing,
+				Source:                    PricingSourceLiteLLM,
+				longContextPricingEnabled: input.LongContextBillingEnabled == nil || *input.LongContextBillingEnabled,
+			}, input)
 		}
-		pricing, err := s.getModelPricingAt(input.Model, input.PricingAt)
-		if err != nil {
-			return nil, err
-		}
-		breakdown := s.computeTokenBreakdown(pricing, input.Tokens, input.RateMultiplier, input.ServiceTier, applyLongContextBilling && !input.DisableModelLongContextPricing)
-		applyCostBreakdownMultiplier(breakdown, reasoningEffortBillingMultiplier(input.ReasoningEffort, pricing.ReasoningEffortMultipliers))
-		return breakdown, nil
 	}
 
 	// 优先使用预解析结果，避免重复 Resolve 调用

@@ -154,11 +154,18 @@ func RegisterUserRoutes(
 			channels.GET("/available", h.AvailableChannel.List)
 		}
 
+		// 登录用户实际可用的模型。公开广场的开关、权限与这里相互独立。
+		center := authenticated.Group("/model-center")
+		center.Use(panelRateLimiter.Heavy())
+		center.GET("", h.ModelPlaza.Center(h.Gateway, h.XiaoVideo))
+		center.GET("/metrics", h.ModelPlaza.CenterMetrics(h.Gateway, h.Usage, h.XiaoVideo))
+
 		// 使用记录（聚合统计属重查询，叠加更严格的按用户限流）
 		usage := authenticated.Group("/usage")
 		usage.Use(panelRateLimiter.Heavy())
 		{
 			usage.GET("", h.Usage.List)
+			usage.GET("/chat-models", h.Usage.ChatModels(h.Gateway))
 			usage.GET("/errors", h.Usage.ListErrors)
 			usage.GET("/errors/:id", h.Usage.GetErrorDetail)
 			usage.GET("/:id", h.Usage.GetByID)
@@ -217,6 +224,38 @@ func RegisterUserRoutes(
 			monitors.GET("/:id/status", h.ChannelMonitor.GetStatus)
 		}
 
+		// Use the scoped user handlers, never the unfiltered admin variants.
+		monitorV2 := authenticated.Group("/channel-monitor-v2")
+		monitorV2.Use(panelRateLimiter.Heavy(), channelMonitorModeV2Guard(settingService))
+		{
+			monitorV2.GET("/dimensions", h.ChannelMonitorV2.Dimensions)
+			monitorV2.GET("/quality", h.ChannelMonitorV2.QualityReports)
+			monitorV2.GET("/quality/preview", h.ChannelMonitorV2.QualityReports)
+			monitorV2.GET("/snapshot", h.ChannelMonitorV2.Snapshot)
+			monitorV2.GET("/models", h.ChannelMonitorV2.Models)
+			monitorV2.GET("/matrix", h.ChannelMonitorV2.Matrix)
+			monitorV2.GET("/errors", h.ChannelMonitorV2.Errors)
+			monitorV2.GET("/users", h.ChannelMonitorV2.Users)
+		}
+
+		if lib := h.MediaLibrary; lib != nil {
+			media := authenticated.Group("/media-library")
+			media.GET("", lib.List)
+			media.POST("", lib.Upload)
+			media.POST("/from-video", lib.FromVideo)
+			media.PUT("/overage", lib.Overage)
+			media.GET("/:id", lib.Get)
+			media.PATCH("/:id", lib.Edit)
+			media.DELETE("/:id", lib.Delete)
+			media.POST("/:id/access-quote", lib.AccessQuote)
+			media.POST("/:id/direct", lib.Direct)
+			media.POST("/:id/content", lib.Content)
+			media.GET("/:id/content", lib.Content)
+			media.HEAD("/:id/content", lib.Content)
+			media.GET("/:id/thumbnail", lib.Thumbnail)
+			media.PATCH("/:id/thumbnail", lib.SetThumbnail)
+		}
+
 		// The standalone browser workbench uses the current session and keeps the
 		// selected API credential on the server side.
 		if h.VideoWorkbench != nil {
@@ -227,11 +266,13 @@ func RegisterUserRoutes(
 				video.GET("/capabilities", h.VideoWorkbench.Capabilities)
 				video.POST("/uploads", h.VideoWorkbench.Upload)
 				video.GET("/uploads/:media_id/content", h.VideoWorkbench.MediaContent)
+				video.GET("/history", h.VideoWorkbench.History)
 				video.POST("/jobs", h.VideoWorkbench.Create)
 				video.GET("/jobs", h.VideoWorkbench.List)
 				video.GET("/jobs/:job_id", h.VideoWorkbench.Get)
 				video.POST("/jobs/:job_id/cancel", h.VideoWorkbench.Cancel)
 				video.DELETE("/jobs/:job_id", h.VideoWorkbench.Cancel)
+				video.GET("/jobs/:job_id/result", h.VideoWorkbench.Result)
 				video.GET("/jobs/:job_id/content", h.VideoWorkbench.Content)
 			}
 		}

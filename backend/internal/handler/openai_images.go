@@ -173,7 +173,10 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 	defer func() { stopJSONKeepalive() }()
 	var oauth429FailoverState service.OpenAIOAuth429FailoverState
 
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for {
+		pilot.release(c.Request.Context())
 		reqLog.Debug("openai.images.account_selecting", zap.Int("excluded_account_count", len(failedAccountIDs)))
 		selection, scheduleDecision, err := h.gatewayService.SelectAccountWithSchedulerForImages(
 			requestCtx,
@@ -238,6 +241,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 			zap.Float64("load_skew", scheduleDecision.LoadSkew),
 		)
 
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
@@ -289,6 +293,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		}
 		if err != nil {
 			if result != nil && result.ImageCount > 0 {
+				pilot.fail(c, apiKey, requestModel, sessionHash, parsed.Stream, err)
 				reqLog.Warn("openai.images.forward_partial_error_with_image_result",
 					zap.Int64("account_id", account.ID),
 					zap.Int("image_count", result.ImageCount),
@@ -299,9 +304,9 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				if errors.As(err, &imageUpstreamErr) {
 					retryableServerError := service.IsOpenAIImagesRetryableUpstreamError(imageUpstreamErr)
 					if retryableServerError {
-						h.reportSubPilotForwardFailure(c, apiKey, account, selection, requestModel, sessionHash, parsed.Stream, nil, err)
+						pilot.fail(c, apiKey, requestModel, sessionHash, parsed.Stream, err)
 					} else {
-						h.reportSubPilotForwardFailureWithCode(c, apiKey, account, selection, requestModel, sessionHash, parsed.Stream, nil, err, "model_error")
+						pilot.failWithCode(c, apiKey, requestModel, sessionHash, parsed.Stream, err, "model_error")
 						h.gatewayService.ReportOpenAIAccountScheduleResult(account, openAIAccountScheduleModel(c, account, requestModel, false, result), true, nil)
 						h.recordOpenAIImagesSafetyRefusal(c, apiKey, account, clientRequestModel, parsed.Prompt, imageUpstreamErr)
 					}
@@ -328,7 +333,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 						)
 						return
 					}
-					h.reportSubPilotForwardFailure(c, apiKey, account, selection, requestModel, sessionHash, parsed.Stream, failoverErr, err)
+					pilot.fail(c, apiKey, requestModel, sessionHash, parsed.Stream, err)
 					if subPilotRetryShouldStop(c) {
 						h.handleFailoverExhausted(c, failoverErr, streamStarted)
 						return
@@ -393,7 +398,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 					)
 					return
 				}
-				h.reportSubPilotForwardFailure(c, apiKey, account, selection, requestModel, sessionHash, parsed.Stream, nil, err)
+				pilot.fail(c, apiKey, requestModel, sessionHash, parsed.Stream, err)
 				h.gatewayService.ReportOpenAIAccountScheduleResult(account.ID, account.GetMappedModel(requestModel), false, nil)
 				upstreamErrorAlreadyCommunicated := openAIForwardErrorAlreadyCommunicated(c, writerSizeBeforeForward, err)
 				wroteFallback := false
@@ -440,6 +445,7 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 		}
 		sessionID := service.ExtractClientSessionID(c)
 		channelUsageFields := clientRequestedUsageFields(c, channelMapping, requestModel, upstreamModel)
+		outcome := pilot.takeSuccess()
 		h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 			if err := h.gatewayService.RecordUsage(ctx, &service.OpenAIRecordUsageInput{
 				Result:             result,
@@ -452,7 +458,8 @@ func (h *OpenAIGatewayHandler) Images(c *gin.Context) {
 				UserAgent:          userAgent,
 				IPAddress:          clientIP,
 				RequestPayloadHash: requestPayloadHash,
-				SubPilotLeaseID:    selection.SubPilotLeaseID,
+				SubPilotLeaseID:    outcome.leaseID,
+				SubPilotRequestID:  outcome.requestID,
 				SubPilotSessionKey: sessionHash,
 				APIKeyService:      h.apiKeyService,
 				QuotaPlatform:      quotaPlatform,

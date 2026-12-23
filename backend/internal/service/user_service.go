@@ -69,6 +69,12 @@ type UserListFilters struct {
 	Role      string // User role filter
 	Search    string // Search in email, username
 	GroupName string // Filter by allowed group name (fuzzy match)
+	// IncludeAdminDetails loads spend, effective tier and exclusive memberships
+	// only for the full administrator's user directory.
+	IncludeAdminDetails bool
+	MediaTier           string
+	HasExclusiveGroup   *bool // true for any, false for none, nil for no presence filter
+	ExclusiveGroupID    int64 // exact exclusive group membership
 	// APIKeyGroupID filters users who own at least one non-soft-deleted API key
 	// bound to this group (api_keys.group_id). 0 = no filter. Covers all three
 	// group types since it matches the key's group directly, not allowed_groups.

@@ -48,8 +48,8 @@ export default {
 
     // Channel Management
     channels: {
-      title: 'Channel Management',
-      description: 'Manage channels and custom model pricing',
+      title: 'Channel Configuration',
+      description: 'Manage channels, group links, model mappings and protocols',
       searchChannels: 'Search channels...',
       createChannel: 'Create Channel',
       editChannel: 'Edit Channel',
@@ -60,7 +60,7 @@ export default {
       groupsUnit: 'groups',
       pricingUnit: 'pricing rules',
       noChannelsYet: 'No Channels Yet',
-      createFirstChannel: 'Create your first channel to manage model pricing',
+      createFirstChannel: 'Create a channel and link groups, then set prices in Price Center',
       loadError: 'Failed to load channels',
       createSuccess: 'Channel created',
       updateSuccess: 'Channel updated',
@@ -166,6 +166,8 @@ export default {
         cacheReadMultiplier: 'Cache Read Mult.',
         intervals: 'Context Intervals (optional)',
         timePricing: 'Time-based pricing (optional)',
+        timeSlotsCount: '{count} time slots',
+        deepSeekHours: 'Apply DeepSeek hours · 2× current prices Mon–Fri 09:00–12:00 and 14:00–18:00 in Beijing, including holidays',
         timezone: 'Time zone',
         timePricingDayScope: 'Effective days',
         timePricingEveryDay: 'Every day (Monday-Sunday, including weekends)',
@@ -231,11 +233,11 @@ export default {
         unloadablePricingMessage: 'Another {count} pricing entries belong to platforms missing from the platform list and cannot be shown here; saving will delete them.',
         clearRulesMessage: 'Saving now will delete all {count} account-stats pricing rules of this channel. This cannot be undone.',
         clearPricingConfirm: 'Clear anyway',
-        applyPricingToAccountStats: 'Apply Pricing to Account Stats',
-        applyPricingToAccountStatsDesc: 'When enabled, requests not matched by custom rules will use standard model pricing for account stats calculation',
-        accountStatsPricingRules: 'Custom Account Stats Pricing Rules',
+        applyPricingToAccountStats: 'Use the customer cost before multipliers as the cost fallback',
+        applyPricingToAccountStatsDesc: 'Channel-wide setting. Purchase rules always take priority. When off, use the upstream default price if available, then the default cost formula.',
+        accountStatsPricingRules: 'Purchase rules in matching order',
         addRule: 'Add Rule',
-        noRulesConfigured: 'No custom rules configured. Channel model pricing above will be used.',
+        noRulesConfigured: 'No purchase rules on this platform. Set an upstream cost for specific accounts or groups.',
         ruleName: 'Rule name (optional)',
         ruleGroups: 'Groups',
         ruleAccounts: 'Accounts',
@@ -553,6 +555,13 @@ export default {
         imageSafety: 'Image safety rejection',
         error: 'Error',
       },
+    },
+
+    priceCenter: {
+      description: 'Manage model prices, costs, group rates and video pricing. Review source changes.',
+      pending: '1 price change to review | {count} price changes to review',
+      errors: '1 price check failed | {count} price checks failed',
+      review: 'View details'
     },
 
     // Channel Monitor

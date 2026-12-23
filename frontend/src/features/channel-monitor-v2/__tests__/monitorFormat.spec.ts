@@ -10,13 +10,14 @@ import {
   formatMonitorSuccessRateFromError,
   formatMonitorThroughput,
   formatMonitorTokensPerSecond,
+  hasMonitorSamples,
   healthScoreClass,
   healthStateClass,
   scoreToBand,
   tokensPerSecondFromTpm,
   ttftDisplayState,
 } from '../monitorFormat'
-import type { MonitorHealth } from '@/api/channelMonitorV2'
+import type { MonitorHealth, MonitorMetric } from '@/api/channelMonitorV2'
 
 describe('monitorFormat accuracy', () => {
   it('converts backend TPM (per minute) to tokens/sec for display', () => {
@@ -75,6 +76,18 @@ describe('monitorFormat accuracy', () => {
   it('derives success rate from error_rate without absolute counts', () => {
     expect(formatMonitorSuccessRateFromError(0.1)).toBe('90.0%')
     expect(formatMonitorSuccessRateFromError(0)).toBe('100.0%')
+  })
+
+  it('separates empty traffic from hidden volume using only reported rates, health and latency', () => {
+    const health: MonitorHealth = { overall: 'unknown', error_rate: 'unknown', ttft: 'unknown', minimum_sample: 50 }
+    const metrics = { request_count: 0, rpm: 0, tpm: 0, error_rate: 0, cache_rate: 0, ttft: { p50_ms: null } } as MonitorMetric
+    expect(hasMonitorSamples(metrics, health)).toBe(false)
+    expect(hasMonitorSamples(metrics)).toBe(false)
+    expect(hasMonitorSamples({ ...metrics, error_rate: 1 })).toBe(true)
+    expect(hasMonitorSamples(metrics, { ...health, overall: 'healthy', score: 100 })).toBe(true)
+    expect(hasMonitorSamples(metrics, { ...health, score: 0 })).toBe(true)
+    expect(hasMonitorSamples({ ...metrics, error_rate: 1 }, health)).toBe(true)
+    expect(hasMonitorSamples({ ...metrics, ttft: { ...metrics.ttft, p50_ms: 500 } }, health)).toBe(true)
   })
 
   it('maps continuous scores to multi-stop bands', () => {

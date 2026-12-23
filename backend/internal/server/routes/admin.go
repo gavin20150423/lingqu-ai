@@ -49,6 +49,17 @@ func RegisterAdminRoutes(
 		registerAccountRoutes(admin, h, stepUpAuth)
 		registerAccountSharePolicyRoutes(admin, h)
 		registerAccountShareModePolicyRoutes(admin, h)
+		registerVideoTariffRoutes(admin, h, stepUpAuth)
+		if lib := h.MediaLibrary; lib != nil {
+			media := admin.Group("/media-library")
+			media.GET("/storage", lib.StorageSettings)
+			media.POST("/storage/test", gin.HandlerFunc(stepUpAuth), lib.TestStorage)
+			media.PUT("/storage", gin.HandlerFunc(stepUpAuth), lib.SaveStorage)
+			media.GET("/plans", lib.Plans)
+			media.PUT("/plans", gin.HandlerFunc(stepUpAuth), lib.SavePlans)
+			media.GET("/users/:id", lib.User)
+			media.PUT("/users/:id", gin.HandlerFunc(stepUpAuth), lib.Assign)
+		}
 
 		// 公告管理
 		registerAnnouncementRoutes(admin, h)
@@ -117,10 +128,10 @@ func RegisterAdminRoutes(
 		registerAdminAPIKeyRoutes(admin, h)
 
 		// 定时测试计划
-		registerScheduledTestRoutes(admin, h)
 
 		// 渠道管理
 		registerChannelRoutes(admin, h)
+		registerPilotRoutes(admin, h, stepUpAuth)
 
 		// 渠道监控
 		registerChannelMonitorRoutes(admin, h, settingService)
@@ -137,8 +148,18 @@ func RegisterAdminRoutes(
 
 		// 操作审计日志
 		registerAuditLogRoutes(admin, h, stepUpAuth)
+		admin.GET("/login-ips", h.Auth.ListLoginIPs)
+		admin.POST("/login-ips", gin.HandlerFunc(stepUpAuth), h.Auth.ChangeLoginIP)
 
 	}
+}
+
+func registerVideoTariffRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAuth middleware.StepUpAuthMiddleware) {
+	tariffs := admin.Group("/video-tariffs")
+	tariffs.GET("", h.XiaoVideo.ListVideoTariffs)
+	tariffs.GET("/stability", h.XiaoVideo.VideoStabilityStats)
+	tariffs.PUT("", gin.HandlerFunc(stepUpAuth), h.XiaoVideo.UpsertVideoTariff)
+	tariffs.DELETE("", gin.HandlerFunc(stepUpAuth), h.XiaoVideo.DeleteVideoTariff)
 }
 
 func registerWithdrawalRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
@@ -831,18 +852,6 @@ func registerUserAttributeRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	}
 }
 
-func registerScheduledTestRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
-	plans := admin.Group("/scheduled-test-plans")
-	{
-		plans.POST("", h.Admin.ScheduledTest.Create)
-		plans.PUT("/:id", h.Admin.ScheduledTest.Update)
-		plans.DELETE("/:id", h.Admin.ScheduledTest.Delete)
-		plans.GET("/:id/results", h.Admin.ScheduledTest.ListResults)
-	}
-	// Nested under accounts
-	admin.GET("/accounts/:id/scheduled-test-plans", h.Admin.ScheduledTest.ListByAccount)
-}
-
 func registerErrorPassthroughRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
 	rules := admin.Group("/error-passthrough-rules")
 	{
@@ -883,6 +892,14 @@ func registerPluginRoutes(admin *gin.RouterGroup, h *handler.Handlers, stepUpAut
 }
 
 func registerChannelRoutes(admin *gin.RouterGroup, h *handler.Handlers) {
+	pricing := admin.Group("/price-center")
+	pricing.GET("/summary", h.Admin.Channel.PriceSummary)
+	pricing.GET("/state", h.Admin.Channel.PriceState)
+	pricing.POST("/catalog", h.Admin.Channel.PriceCatalog)
+	pricing.POST("/check", h.Admin.Channel.PriceCheck)
+	pricing.POST("/preview", h.Admin.Channel.PricePreview)
+	pricing.POST("/confirm", h.Admin.Channel.PriceConfirm)
+	pricing.POST("/simulate", h.Admin.Channel.PriceSimulate)
 	channels := admin.Group("/channels")
 	{
 		channels.GET("", h.Admin.Channel.List)
@@ -963,6 +980,13 @@ func registerChannelMonitorV2Routes(admin *gin.RouterGroup, h *handler.Handlers,
 		reads.Use(modeV2Guard)
 		{
 			reads.GET("/dimensions", h.ChannelMonitorV2.Dimensions)
+			reads.GET("/quality", h.ChannelMonitorV2.AdminQuality)
+			reads.GET("/quality/preview", h.ChannelMonitorV2.AdminQuality)
+			reads.PUT("/quality/groups/:group", h.ChannelMonitorV2.AdminQuality)
+			reads.POST("/quality", h.ChannelMonitorV2.AdminQuality)
+			reads.PUT("/quality/:id", h.ChannelMonitorV2.AdminQuality)
+			reads.DELETE("/quality/:id", h.ChannelMonitorV2.AdminQuality)
+			reads.POST("/quality/:id/run", h.ChannelMonitorV2.AdminQuality)
 			reads.GET("/snapshot", h.ChannelMonitorV2.AdminSnapshot)
 			reads.GET("/models", h.ChannelMonitorV2.AdminModels)
 			reads.GET("/matrix", h.ChannelMonitorV2.AdminMatrix)

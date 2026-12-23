@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"math"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -19,9 +20,10 @@ import (
 )
 
 var (
-	ErrChannelNotFound       = infraerrors.NotFound("CHANNEL_NOT_FOUND", "channel not found")
-	ErrChannelExists         = infraerrors.Conflict("CHANNEL_EXISTS", "channel name already exists")
-	ErrGroupAlreadyInChannel = infraerrors.Conflict(
+	ErrChannelNotFound        = infraerrors.NotFound("CHANNEL_NOT_FOUND", "channel not found")
+	ErrChannelExists          = infraerrors.Conflict("CHANNEL_EXISTS", "channel name already exists")
+	ErrChannelVersionConflict = infraerrors.Conflict("CHANNEL_VERSION_CONFLICT", "渠道配置已更新，请刷新后重新核对")
+	ErrGroupAlreadyInChannel  = infraerrors.Conflict(
 		"GROUP_ALREADY_IN_CHANNEL",
 		"one or more groups already belong to another channel",
 	)
@@ -31,6 +33,8 @@ var (
 type ChannelRepository interface {
 	Create(ctx context.Context, channel *Channel) error
 	GetByID(ctx context.Context, id int64) (*Channel, error)
+	// For GroupIDs, ModelPricing and AccountStatsPricingRules, nil keeps existing
+	// rows and a non-nil slice replaces them, including an explicit empty slice.
 	Update(ctx context.Context, channel *Channel) error
 	Delete(ctx context.Context, id int64) error
 	List(ctx context.Context, params pagination.PaginationParams, status, search string) ([]Channel, *pagination.PaginationResult, error)
@@ -103,6 +107,7 @@ type channelCache struct {
 	// 冷路径（CRUD 操作）
 	byID     map[int64]*Channel
 	loadedAt time.Time
+	failed   bool // Negative-cache entries must never be frozen for a whole request.
 }
 
 // ChannelMappingResult 渠道映射查找结果
@@ -166,8 +171,10 @@ type ChannelService struct {
 	pricingService       *PricingService // 用于「可用渠道」展示时回落到全局定价；可为 nil（测试场景）
 	cachePubSub          ChannelCachePubSub
 
-	cache   atomic.Value // *channelCache
-	cacheSF singleflight.Group
+	cache           atomic.Value // *channelCache
+	cacheSF         singleflight.Group
+	cacheWrite      sync.Mutex // Guards publication only, never DB reads.
+	cacheGeneration uint64
 }
 
 // NewChannelService 创建渠道服务实例。
@@ -187,6 +194,21 @@ func NewChannelService(repo ChannelRepository, groupRepo GroupRepository, authCa
 
 // loadCache 加载或返回缓存的渠道数据
 func (s *ChannelService) loadCache(ctx context.Context) (*channelCache, error) {
+	if pin := s.priceSnapshot(ctx); pin != nil {
+		if cached := pin.cache.Load(); cached != nil {
+			return cached, nil
+		}
+		cache, err := s.loadCurrentCache(ctx)
+		if err == nil && !cache.failed {
+			pin.cache.CompareAndSwap(nil, cache)
+			return pin.cache.Load(), nil
+		}
+		return cache, err
+	}
+	return s.loadCurrentCache(ctx)
+}
+
+func (s *ChannelService) loadCurrentCache(ctx context.Context) (*channelCache, error) {
 	if cached, ok := s.cache.Load().(*channelCache); ok && cached != nil {
 		if time.Since(cached.loadedAt) < channelCacheTTL {
 			return cached, nil
@@ -281,6 +303,7 @@ func expandMappingToCache(cache *channelCache, ch *Channel, gid int64, platform 
 // 通过回退 loadedAt 使剩余 TTL = channelErrorTTL。
 func (s *ChannelService) storeErrorCache() {
 	errorCache := newEmptyChannelCache()
+	errorCache.failed = true
 	errorCache.loadedAt = time.Now().Add(-(channelCacheTTL - channelErrorTTL))
 	s.cache.Store(errorCache)
 }
@@ -288,15 +311,29 @@ func (s *ChannelService) storeErrorCache() {
 // buildCache 从数据库构建渠道缓存。
 // 使用独立 context 避免请求取消导致空值被长期缓存。
 func (s *ChannelService) buildCache(ctx context.Context) (*channelCache, error) {
+	generation := s.channelGeneration()
 	dbCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), channelCacheDBTimeout)
 	defer cancel()
 
 	channels, groupPlatforms, err := s.fetchChannelData(dbCtx)
+	var cache *channelCache
+	if err == nil {
+		cache = populateChannelCache(channels, groupPlatforms)
+	}
+	s.cacheWrite.Lock()
+	defer s.cacheWrite.Unlock()
+	// A slow TTL refresh must not overwrite a newer reload or admin edit.
+	if generation != s.cacheGeneration {
+		if current, _ := s.cache.Load().(*channelCache); current != nil && !current.failed {
+			return current, nil
+		}
+		return cache, err
+	}
+	s.cacheGeneration++
 	if err != nil {
+		s.storeErrorCache()
 		return nil, err
 	}
-
-	cache := populateChannelCache(channels, groupPlatforms)
 	s.cache.Store(cache)
 	return cache, nil
 }
@@ -306,7 +343,6 @@ func (s *ChannelService) fetchChannelData(ctx context.Context) ([]Channel, map[i
 	channels, err := s.repo.ListAll(ctx)
 	if err != nil {
 		slog.Warn("failed to build channel cache", "error", err)
-		s.storeErrorCache()
 		return nil, nil, fmt.Errorf("list all channels: %w", err)
 	}
 
@@ -320,7 +356,6 @@ func (s *ChannelService) fetchChannelData(ctx context.Context) ([]Channel, map[i
 		groupPlatforms, err = s.repo.GetGroupPlatforms(ctx, allGroupIDs)
 		if err != nil {
 			slog.Warn("failed to load group platforms for channel cache", "error", err)
-			s.storeErrorCache()
 			return nil, nil, fmt.Errorf("get group platforms: %w", err)
 		}
 	}
@@ -409,7 +444,10 @@ func (s *ChannelService) invalidateCache() {
 // invalidateCache prevents notifications received from Redis from being
 // published again in a loop.
 func (s *ChannelService) clearCache() {
+	s.cacheWrite.Lock()
+	s.cacheGeneration++
 	s.cache.Store((*channelCache)(nil))
+	s.cacheWrite.Unlock()
 	s.cacheSF.Forget("channel_cache")
 }
 
@@ -769,12 +807,6 @@ func validatePricingTimePricing(pricing []ChannelModelPricing) error {
 
 func validateAccountStatsPricingRules(rules []AccountStatsPricingRule) error {
 	for i := range rules {
-		for _, pricing := range rules[i].Pricing {
-			if pricing.TimePricing != nil && len(pricing.TimePricing.Periods) > 0 {
-				return fmt.Errorf("account stats pricing rule #%d: %w", i+1,
-					infraerrors.BadRequest("ACCOUNT_STATS_TIME_PRICING_UNSUPPORTED", "account stats pricing does not support time pricing"))
-			}
-		}
 		if err := validatePricingEntries(rules[i].Pricing); err != nil {
 			return fmt.Errorf("account stats pricing rule #%d: %w", i+1, err)
 		}
@@ -932,27 +964,54 @@ func (s *ChannelService) GetByID(ctx context.Context, id int64) (*Channel, error
 	return ch, nil
 }
 
+// The SQL repository can preserve omitted columns, including opaque JSON,
+// without round-tripping them through the current server's field types.
+type channelFieldUpdater interface {
+	UpdateFields(context.Context, *Channel, *UpdateChannelInput) error
+}
+
 // Update 更新渠道
 func (s *ChannelService) Update(ctx context.Context, id int64, input *UpdateChannelInput) (*Channel, error) {
 	channel, err := s.repo.GetByID(ctx, id)
 	if err != nil {
 		return nil, fmt.Errorf("get channel: %w", err)
 	}
+	if input.Version != nil && !input.Version.Equal(channel.UpdatedAt) {
+		return nil, ErrChannelVersionConflict
+	}
 
 	if err := s.applyUpdateInput(ctx, channel, input); err != nil {
 		return nil, err
 	}
 
-	if err := validateChannelConfig(channel.ModelPricing, channel.ModelMapping); err != nil {
+	// GetByID loads all child rows. Passing them through Update would delete
+	// and reinsert omitted rules even on a status change. Keep the full group
+	// list for cache invalidation, and validate only what this PUT replaces.
+	write := *channel
+	if input.GroupIDs == nil {
+		write.GroupIDs = nil
+	}
+	if input.ModelPricing == nil {
+		write.ModelPricing = nil
+	}
+	if input.AccountStatsPricingRules == nil {
+		write.AccountStatsPricingRules = nil
+	}
+	if err := validateChannelConfig(write.ModelPricing, input.ModelMapping); err != nil {
 		return nil, err
 	}
-	if err := validateAccountStatsPricingRules(channel.AccountStatsPricingRules); err != nil {
+	if err := validateAccountStatsPricingRules(write.AccountStatsPricingRules); err != nil {
 		return nil, err
 	}
 
 	oldGroupIDs := s.getOldGroupIDs(ctx, id)
 
-	if err := s.repo.Update(ctx, channel); err != nil {
+	if partial, ok := s.repo.(channelFieldUpdater); ok {
+		err = partial.UpdateFields(ctx, &write, input)
+	} else {
+		err = s.repo.Update(ctx, &write)
+	}
+	if err != nil {
 		return nil, fmt.Errorf("update channel: %w", err)
 	}
 
@@ -1273,6 +1332,7 @@ type CreateChannelInput struct {
 
 // UpdateChannelInput 更新渠道输入
 type UpdateChannelInput struct {
+	Version                    *time.Time
 	Name                       string
 	Description                *string
 	Status                     string

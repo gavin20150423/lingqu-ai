@@ -523,6 +523,47 @@ func sonnetChannelWithTimePricing(tp *ChannelTimePricing) []ChannelModelPricing 
 	}}
 }
 
+func TestResolveContextPricingSchedule_DeepSeekDefaultTimePricing(t *testing.T) {
+	const model = "deepseek-v4-flash"
+	ctx := context.Background()
+	bs, resolver := newTokenCostTestEnv(t, PlatformDeepseek, nil, nil)
+	for _, group := range []*Group{nil, enabledGroup(PlatformDeepseek)} {
+		schedule, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: model, Platform: PlatformDeepseek, Group: group,
+		})
+		require.NoError(t, err)
+		require.Len(t, schedule.Tiers, 1)
+		requireTier(t, schedule.Tiers[0], 0, nil, "", testPtrFloat64(1.5e-7), testPtrFloat64(6e-7), nil, testPtrFloat64(3e-9))
+		require.Equal(t, &TimePricingSchedule{Timezone: "Asia/Shanghai", WeekdaysOnly: true, Periods: []TimePricingPeriod{
+			{StartTime: "09:00", EndTime: "12:00", Multiplier: 2},
+			{StartTime: "14:00", EndTime: "18:00", Multiplier: 2},
+		}}, schedule.TimePricing)
+	}
+
+	t.Run("部分单价被覆盖时不展示整单倍率", func(t *testing.T) {
+		catalog := newStubPricingServiceFromMap(map[string]*LiteLLMModelPricing{
+			model: {InputCostPerToken: 3e-6, priceOverrides: tokenPriceOverrides{input: true}},
+		})
+		bs, resolver := newTokenCostTestEnv(t, PlatformDeepseek, nil, catalog)
+		schedule, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{Model: model})
+		require.NoError(t, err)
+		require.Nil(t, schedule.TimePricing)
+		requirePrice(t, testPtrFloat64(3e-6), schedule.Tiers[0].Input, "input")
+	})
+
+	t.Run("渠道固定价不套用默认峰谷", func(t *testing.T) {
+		bs, resolver := newTokenCostTestEnv(t, PlatformDeepseek, []ChannelModelPricing{{
+			Models: []string{model}, Platform: PlatformDeepseek, BillingMode: BillingModeToken, InputPrice: testPtrFloat64(4e-6),
+		}}, nil)
+		schedule, err := bs.ResolveContextPricingSchedule(ctx, resolver, ContextPricingScheduleInput{
+			Model: model, Platform: PlatformDeepseek, Group: enabledGroup(PlatformDeepseek),
+		})
+		require.NoError(t, err)
+		require.Nil(t, schedule.TimePricing)
+		requirePrice(t, testPtrFloat64(4e-6), schedule.Tiers[0].Input, "input")
+	})
+}
+
 func TestResolveContextPricingSchedule_TimePricing(t *testing.T) {
 	valid := &ChannelTimePricing{Timezone: "Asia/Shanghai", Periods: []ChannelTimePricingPeriod{
 		{StartTime: "18:00", EndTime: "22:00:00", Multiplier: 1.2},
@@ -568,6 +609,21 @@ func TestResolveContextPricingSchedule_TimePricing(t *testing.T) {
 			require.NoError(t, err)
 			assertCostClose(t, 1000*2e-6*tc.want, cost.ActualCost, "at %s", tc.at)
 		}
+	})
+
+	t.Run("一秒窗口按起点显示自身倍率", func(t *testing.T) {
+		cfg := &ChannelTimePricing{Timezone: "UTC", Periods: []ChannelTimePricingPeriod{
+			{StartTime: "09:00:00", EndTime: "09:00:01", Multiplier: 1.5},
+			{StartTime: "09:00:01", EndTime: "10:00:00", Multiplier: 2},
+		}}
+		bs, resolver := newTokenCostTestEnv(t, PlatformAnthropic, sonnetChannelWithTimePricing(cfg), nil)
+		sched, err := bs.ResolveContextPricingSchedule(context.Background(), resolver, ContextPricingScheduleInput{
+			Model: "claude-sonnet-4", Group: enabledGroup(PlatformAnthropic), Platform: PlatformAnthropic,
+		})
+		require.NoError(t, err)
+		require.NotNil(t, sched.TimePricing)
+		require.Len(t, sched.TimePricing.Periods, 2)
+		require.Equal(t, 1.5, sched.TimePricing.Periods[0].Multiplier)
 	})
 
 	t.Run("仅工作日配置透传标注且时段仍列出", func(t *testing.T) {

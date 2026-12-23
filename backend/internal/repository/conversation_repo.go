@@ -310,23 +310,26 @@ func (r *conversationRepository) MarkRead(ctx context.Context, conversationID in
 		return nil, translatePersistenceError(err, service.ErrConversationMessageNotFound, nil)
 	}
 
-	update := r.client.SupportThread.UpdateOneID(conversationID)
+	// An older tab can acknowledge an earlier message after another admin
+	// has already replied. Never move the shared read pointer backwards.
+	update := r.client.SupportThread.Update().Where(supportthread.IDEQ(conversationID))
 	switch readerType {
 	case service.ConversationSenderTypeUser:
-		update.SetUserLastReadMessageID(readMessage.ID).
+		update.Where(supportthread.Or(supportthread.UserLastReadMessageIDIsNil(), supportthread.UserLastReadMessageIDLT(readMessage.ID))).
+			SetUserLastReadMessageID(readMessage.ID).
 			SetUserLastReadAt(readMessage.CreatedAt)
 	case service.ConversationSenderTypeAdmin:
-		update.SetAdminLastReadMessageID(readMessage.ID).
+		update.Where(supportthread.Or(supportthread.AdminLastReadMessageIDIsNil(), supportthread.AdminLastReadMessageIDLT(readMessage.ID))).
+			SetAdminLastReadMessageID(readMessage.ID).
 			SetAdminLastReadAt(readMessage.CreatedAt)
 	default:
 		return supportThreadEntityToService(current), nil
 	}
 
-	updated, err := update.Save(ctx)
-	if err != nil {
+	if _, err := update.Save(ctx); err != nil {
 		return nil, translatePersistenceError(err, service.ErrConversationNotFound, nil)
 	}
-	return r.GetByID(ctx, updated.ID)
+	return r.GetByID(ctx, conversationID)
 }
 
 func (r *conversationRepository) UpdateStatus(ctx context.Context, conversationID int64, status string) (*service.Conversation, error) {
@@ -372,13 +375,32 @@ func (r *conversationRepository) CountUnreadForUser(ctx context.Context, userID 
 	return int64(count), err
 }
 
-func (r *conversationRepository) CountUnreadForAdmin(ctx context.Context) (int64, error) {
-	count, err := r.client.SupportThread.Query().
+func (r *conversationRepository) AdminUnreadSummary(ctx context.Context) (service.AdminConversationUnread, error) {
+	// Count only messages from users, even when a later system notice is the
+	// last item in a thread. A single aggregate keeps all three values in sync.
+	var rows []service.AdminConversationUnread
+	err := r.client.SupportMessage.Query().
 		Where(
-			supportUnreadPredicate(service.ConversationSenderTypeAdmin),
-		).
-		Count(ctx)
-	return int64(count), err
+			supportmessage.SenderTypeEQ(service.ConversationSenderTypeUser),
+			func(s *entsql.Selector) {
+				threads := entsql.Table(supportthread.Table)
+				s.Join(threads).On(s.C(supportmessage.FieldThreadID), threads.C(supportthread.FieldID))
+				readID := threads.C(supportthread.FieldAdminLastReadMessageID)
+				s.Where(entsql.Or(entsql.IsNull(readID), entsql.ColumnsGT(s.C(supportmessage.FieldID), readID)))
+			},
+		).Aggregate(
+		func(s *entsql.Selector) string {
+			return "COUNT(DISTINCT " + s.C(supportmessage.FieldThreadID) + ") AS count"
+		},
+		dbent.As(dbent.Count(), "message_count"),
+		func(s *entsql.Selector) string {
+			return "COALESCE(MAX(" + s.C(supportmessage.FieldID) + "), 0) AS latest_message_id"
+		},
+	).Scan(ctx, &rows)
+	if err != nil || len(rows) == 0 {
+		return service.AdminConversationUnread{}, err
+	}
+	return rows[0], nil
 }
 
 func (r *conversationRepository) applyUnreadState(ctx context.Context, conversations []service.Conversation) error {

@@ -8,6 +8,7 @@ import (
 	"net/http"
 	"sync"
 	"testing"
+	"time"
 
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/pagination"
@@ -1663,6 +1664,83 @@ func TestUpdate_Success(t *testing.T) {
 	require.NotNil(t, result)
 }
 
+func TestUpdate_ChannelPartialWrites(t *testing.T) {
+	stamp := time.Date(2026, 8, 20, 15, 30, 10, 123456000, time.UTC)
+	existing := &Channel{
+		ID: 1, Name: "channel", UpdatedAt: stamp, GroupIDs: []int64{9}, ApplyPricingToAccountStats: true,
+		ModelMapping: map[string]map[string]string{PlatformOpenAI: {"public": "mapped"}},
+		// A legacy rule that would fail validation on a new price submission
+		// must remain untouched when saving other fields.
+		ModelPricing:             []ChannelModelPricing{{ID: 101, Models: []string{"legacy"}, BillingMode: BillingModeImage}},
+		AccountStatsPricingRules: []AccountStatsPricingRule{{ID: 501, GroupIDs: []int64{9}}},
+	}
+	disabled := false
+	retail := []ChannelModelPricing{{Models: []string{"gpt-*"}}}
+	procurement := []AccountStatsPricingRule{{GroupIDs: []int64{9}, Pricing: retail}}
+	for _, tc := range []struct {
+		name string
+		in   UpdateChannelInput
+	}{
+		{"config", UpdateChannelInput{Description: testPtrString("changed")}},
+		{"groups", UpdateChannelInput{GroupIDs: &[]int64{9, 10}}},
+		{"retail", UpdateChannelInput{ModelPricing: &retail}},
+		{"cost", UpdateChannelInput{AccountStatsPricingRules: &procurement}},
+		{"cost switch", UpdateChannelInput{ApplyPricingToAccountStats: &disabled}},
+		{"clear retail", UpdateChannelInput{ModelPricing: &[]ChannelModelPricing{}}},
+		{"clear cost", UpdateChannelInput{AccountStatsPricingRules: &[]AccountStatsPricingRule{}}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.in.Version = &stamp
+			var written *Channel
+			repo := &mockChannelRepository{
+				getByIDFn: func(context.Context, int64) (*Channel, error) { return existing.Clone(), nil },
+				updateFn: func(_ context.Context, ch *Channel) error {
+					written = ch
+					return nil
+				},
+			}
+			auth := &mockChannelAuthCacheInvalidator{}
+			_, err := newTestChannelServiceWithAuth(repo, auth).Update(context.Background(), existing.ID, &tc.in)
+			require.NoError(t, err)
+			require.NotNil(t, written)
+			require.Equal(t, stamp, written.UpdatedAt)
+			require.Equal(t, existing.ModelMapping, written.ModelMapping)
+			require.Equal(t, tc.in.ApplyPricingToAccountStats == nil, written.ApplyPricingToAccountStats)
+			require.Equal(t, tc.in.GroupIDs == nil, written.GroupIDs == nil)
+			require.Equal(t, tc.in.ModelPricing == nil, written.ModelPricing == nil)
+			require.Equal(t, tc.in.AccountStatsPricingRules == nil, written.AccountStatsPricingRules == nil)
+			require.Contains(t, auth.invalidatedGroupIDs, int64(9))
+		})
+	}
+}
+
+func TestUpdate_ChannelVersion(t *testing.T) {
+	now := time.Date(2026, 8, 20, 15, 30, 10, 123456000, time.UTC)
+	existing := &Channel{ID: 10, Name: "same", UpdatedAt: now}
+	writes := 0
+	repo := &mockChannelRepository{
+		getByIDFn: func(context.Context, int64) (*Channel, error) {
+			return existing.Clone(), nil
+		},
+		updateFn: func(_ context.Context, ch *Channel) error {
+			writes++
+			require.Equal(t, now, ch.UpdatedAt)
+			return nil
+		},
+	}
+	svc := newTestChannelService(repo)
+	stale := now.Add(-time.Microsecond)
+	_, err := svc.Update(context.Background(), existing.ID, &UpdateChannelInput{Version: &stale})
+	require.ErrorIs(t, err, ErrChannelVersionConflict)
+	require.Zero(t, writes)
+	sameInstant := now.In(time.FixedZone("UTC+8", 8*3600))
+	_, err = svc.Update(context.Background(), existing.ID, &UpdateChannelInput{Version: &sameInstant})
+	require.NoError(t, err)
+	_, err = svc.Update(context.Background(), existing.ID, &UpdateChannelInput{})
+	require.NoError(t, err)
+	require.Equal(t, 2, writes)
+}
+
 func TestUpdate_NotFound(t *testing.T) {
 	repo := &mockChannelRepository{
 		getByIDFn: func(_ context.Context, _ int64) (*Channel, error) {
@@ -2572,15 +2650,28 @@ func TestValidatePricingTimePricing(t *testing.T) {
 	require.Nil(t, empty[0].TimePricing)
 }
 
-func TestValidateAccountStatsPricingRulesRejectsTimePricing(t *testing.T) {
+func TestValidateAccountStatsPricingRulesTimePricing(t *testing.T) {
 	rules := []AccountStatsPricingRule{{Pricing: []ChannelModelPricing{{
 		BillingMode: BillingModeToken,
 		TimePricing: validTimePricingForTest(),
 	}}}}
 
+	require.NoError(t, validateAccountStatsPricingRules(rules))
+	pricing := &rules[0].Pricing[0]
+	pricing.BillingMode = BillingModePerRequest
+	pricing.PerRequestPrice = testPtrFloat64(1)
 	appErr := infraerrors.FromError(validateAccountStatsPricingRules(rules))
 	require.Equal(t, int32(http.StatusBadRequest), appErr.Code)
-	require.Equal(t, "ACCOUNT_STATS_TIME_PRICING_UNSUPPORTED", appErr.Reason)
+	require.Equal(t, "TIME_PRICING_UNSUPPORTED_MODE", appErr.Reason)
+
+	pricing.BillingMode = BillingModeToken
+	pricing.TimePricing.Periods = append(pricing.TimePricing.Periods, pricing.TimePricing.Periods[0])
+	appErr = infraerrors.FromError(validateAccountStatsPricingRules(rules))
+	require.Equal(t, "INVALID_TIME_PRICING", appErr.Reason)
+
+	pricing.TimePricing.Periods = nil
+	require.NoError(t, validateAccountStatsPricingRules(rules))
+	require.Nil(t, pricing.TimePricing)
 }
 
 // ---------------------------------------------------------------------------

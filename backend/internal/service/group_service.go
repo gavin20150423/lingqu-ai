@@ -9,9 +9,10 @@ import (
 )
 
 var (
-	ErrGroupNotFound = infraerrors.NotFound("GROUP_NOT_FOUND", "group not found")
-	ErrGroupExists   = infraerrors.Conflict("GROUP_EXISTS", "group name already exists")
-	ErrGroupNotEmpty = infraerrors.Conflict("GROUP_NOT_EMPTY", "group contains accounts")
+	ErrGroupNotFound        = infraerrors.NotFound("GROUP_NOT_FOUND", "group not found")
+	ErrGroupExists          = infraerrors.Conflict("GROUP_EXISTS", "group name already exists")
+	ErrGroupNotEmpty        = infraerrors.Conflict("GROUP_NOT_EMPTY", "group contains accounts")
+	ErrGroupVersionConflict = infraerrors.Conflict("GROUP_VERSION_CONFLICT", "分组已被修改，请重新读取后再编辑")
 )
 
 type GroupRepository interface {

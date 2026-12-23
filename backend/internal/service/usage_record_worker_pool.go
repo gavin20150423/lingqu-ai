@@ -113,6 +113,25 @@ type UsageRecordWorkerPool struct {
 	autoScaleCancel       context.CancelFunc
 	lifecycleWg           sync.WaitGroup
 	stopOnce              sync.Once
+	pending               atomic.Int64
+}
+
+// Pending counts queued and running writes, including any synchronous fallback.
+func (p *UsageRecordWorkerPool) Pending() int64 {
+	if p == nil {
+		return 0
+	}
+	return p.pending.Load()
+}
+
+// BeginDetached retains accounting issued outside the normal pool (e.g.
+// policy-event settlement). Reserve before spawning to avoid a drain race.
+func (p *UsageRecordWorkerPool) BeginDetached() func() {
+	if p == nil {
+		return func() {}
+	}
+	p.pending.Add(1)
+	return func() { p.pending.Add(-1) }
 }
 
 // NewUsageRecordWorkerPool 从配置构建使用量记录池。
@@ -162,12 +181,15 @@ func (p *UsageRecordWorkerPool) Submit(task UsageRecordTask) UsageRecordSubmitMo
 		return UsageRecordSubmitModeDroppedStopped
 	}
 
+	p.pending.Add(1)
 	_, ok := p.pool.TrySubmit(func() {
+		defer p.pending.Add(-1)
 		p.execute(task)
 	})
 	if ok {
 		return UsageRecordSubmitModeEnqueued
 	}
+	defer p.pending.Add(-1)
 
 	if p.pool.Stopped() {
 		p.droppedPoolStopped.Add(1)

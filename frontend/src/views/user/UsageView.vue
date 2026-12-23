@@ -9,7 +9,11 @@
 
       <div class="space-y-4">
         <div class="card p-4">
-          <div class="flex flex-wrap items-center gap-4">
+          <div class="usage-period flex flex-wrap items-center gap-4">
+            <div class="usage-switch" role="group" :aria-label="english ? 'Usage view' : '查看用量'">
+              <button type="button" :aria-pressed="!analysis" @click="analysis = false">{{ english ? 'Records' : '调用明细' }}</button>
+              <button type="button" :aria-pressed="analysis" @click="analysis = true">{{ english ? 'Analysis' : '用量分析' }}</button>
+            </div>
             <div class="flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.timeRange') }}:</span>
               <DateRangePicker
@@ -18,7 +22,7 @@
                 @change="onDateRangeChange"
               />
             </div>
-            <div class="ml-auto flex items-center gap-2">
+            <div v-show="analysis" class="ml-auto flex items-center gap-2">
               <span class="text-sm font-medium text-gray-700 dark:text-gray-300">{{ t('admin.dashboard.granularity') }}:</span>
               <div class="w-28">
                 <Select v-model="granularity" :options="granularityOptions" @change="loadChartData" />
@@ -27,7 +31,7 @@
           </div>
         </div>
 
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div v-show="analysis" class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <ModelDistributionChart
             v-model:metric="modelDistributionMetric"
             :model-stats="requestedModelStats"
@@ -51,7 +55,7 @@
           />
         </div>
 
-        <div class="grid grid-cols-1 gap-6 lg:grid-cols-2">
+        <div v-show="analysis" class="grid grid-cols-1 gap-6 lg:grid-cols-2">
           <EndpointDistributionChart
             v-model:source="endpointDistributionSource"
             v-model:metric="endpointDistributionMetric"
@@ -71,7 +75,7 @@
         </div>
       </div>
 
-      <div class="card p-6">
+      <div v-show="!analysis" class="card usage-filter-card p-4">
         <div class="flex flex-wrap items-end justify-between gap-4">
           <div v-if="activeTab === 'errors'" class="flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
@@ -99,7 +103,7 @@
               <Select v-model="errorFilter.status_code" :options="errorStatusOptions" @change="applyErrorFilters" />
             </div>
           </div>
-          <div v-else class="flex flex-1 flex-wrap items-end gap-4">
+          <div v-else :class="{ 'is-expanded': advanced }" class="usage-filters flex flex-1 flex-wrap items-end gap-4">
             <div class="w-full sm:w-auto sm:min-w-[220px]">
               <label class="input-label">{{ t('usage.apiKeyFilter') }}</label>
               <Select v-model="filters.api_key_id" :options="apiKeyOptions" @change="applyFilters" />
@@ -108,29 +112,33 @@
               <label class="input-label">{{ t('usage.model') }}</label>
               <Select v-model="filters.model" :options="modelOptions" searchable @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[200px]">
+            <div v-show="advanced" class="w-full sm:w-auto sm:min-w-[200px]">
               <label class="input-label">{{ t('admin.usage.group') }}</label>
               <Select v-model="filters.group_id" :options="groupOptions" searchable @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[180px]">
+            <div v-show="advanced" class="w-full sm:w-auto sm:min-w-[180px]">
               <label class="input-label">{{ t('usage.type') }}</label>
               <Select v-model="filters.request_type" :options="requestTypeOptions" @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[180px]">
+            <div v-show="advanced" class="w-full sm:w-auto sm:min-w-[180px]">
               <label class="input-label">{{ t('usage.compactionFilter') }}</label>
               <Select v-model="filters.native_compaction_v2" :options="compactionOptions" @change="applyFilters" />
             </div>
-            <div v-if="subscriptionFeatureEnabled" class="w-full sm:w-auto sm:min-w-[200px]">
+            <div v-show="advanced" v-if="subscriptionFeatureEnabled" class="w-full sm:w-auto sm:min-w-[200px]">
               <label class="input-label">{{ t('admin.usage.billingType') }}</label>
               <Select v-model="filters.billing_type" :options="billingTypeOptions" @change="applyFilters" />
             </div>
-            <div class="w-full sm:w-auto sm:min-w-[200px]">
+            <div v-show="advanced" class="w-full sm:w-auto sm:min-w-[200px]">
               <label class="input-label">{{ t('admin.usage.billingMode') }}</label>
               <Select v-model="filters.billing_mode" :options="billingModeOptions" @change="applyFilters" />
             </div>
           </div>
 
-          <div class="flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+          <div class="usage-actions flex w-full flex-wrap items-center justify-end gap-3 sm:w-auto">
+            <button v-if="activeTab === 'usage'" type="button" class="btn btn-secondary" :aria-expanded="advanced" @click="advanced = !advanced">
+              {{ advanced ? (english ? 'Less' : '收起筛选') : (english ? 'More filters' : '更多筛选') }}
+              <span v-if="advancedCount"> · {{ advancedCount }}</span>
+            </button>
             <button type="button" @click="refreshData" :disabled="activeTab === 'errors' ? errorLoading : loading" class="btn btn-secondary">
               {{ t('common.refresh') }}
             </button>
@@ -172,7 +180,7 @@
         </div>
       </div>
 
-      <div v-if="errorViewEnabled" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
+      <div v-if="errorViewEnabled" v-show="!analysis" class="flex gap-2 border-b border-gray-200 dark:border-dark-700">
         <button class="tab" :class="{ 'tab-active': activeTab === 'usage' }" @click="activeTab = 'usage'">
           {{ t('usage.tabs.usage') }}
         </button>
@@ -181,7 +189,7 @@
         </button>
       </div>
 
-      <template v-if="activeTab === 'usage'">
+      <template v-if="!analysis && activeTab === 'usage'">
         <UsageTable
           :data="usageLogs"
           :loading="loading"
@@ -206,7 +214,7 @@
       </template>
 
       <UserErrorRequestsTable
-        v-else-if="errorViewEnabled"
+        v-else-if="!analysis && errorViewEnabled"
         :rows="errorRows"
         :total="errorTotal"
         :loading="errorLoading"
@@ -226,6 +234,8 @@
 <script setup lang="ts">
 import { computed, onMounted, onUnmounted, reactive, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
+import { useRoute } from 'vue-router'
+import { displayWorkspaceName, localPreview } from '@/components/studio/preview'
 import { useAppStore } from '@/stores/app'
 import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import { keysAPI, usageAPI, userGroupsAPI } from '@/api'
@@ -260,7 +270,10 @@ import type {
 import type { Column } from '@/components/common/types'
 import { COMMON_ERROR_STATUS_CODES } from '@/utils/errorBadges'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const english = computed(() => locale?.value?.startsWith('en'))
+const analysis = ref(false)
+const advanced = ref(false)
 const appStore = useAppStore()
 
 type DistributionMetric = 'tokens' | 'actual_cost'
@@ -296,7 +309,7 @@ const errorFilter = ref<{ model: string | null; category: string; api_key_id: nu
 
 const errorKeyOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.errors.allKeys') },
-  ...apiKeys.value.map((k) => ({ value: k.id, label: k.name })),
+  ...apiKeys.value.map((k) => ({ value: k.id, label: displayWorkspaceName(k.name) })),
 ])
 
 // 模型候选取自当前已加载错误中出现过的模型；creatable 允许输入任意片段做后端模糊。
@@ -364,13 +377,24 @@ const endpointDistributionSource = ref<EndpointSource>('inbound')
 const activeTab = ref<'usage' | 'errors'>('usage')
 const errorViewEnabled = computed(() => appStore.cachedPublicSettings?.allow_user_view_error_requests ?? false)
 
+const { api_key_id: linkedKey, model: linkedModel } = useRoute().query
+const linkedKeyId = typeof linkedKey === 'string' && /^\d+$/.test(linkedKey) ? Number(linkedKey) : 0
+const hasLinkedKey = Number.isSafeInteger(linkedKeyId) && linkedKeyId > 0
 const filters = ref<UsageQueryParams>({
+  ...(hasLinkedKey ? { api_key_id: linkedKeyId } : {}),
+  ...(hasLinkedKey && typeof linkedModel === 'string' && linkedModel.trim() ? { model: linkedModel.trim() } : {}),
   start_date: startDate.value,
   end_date: endDate.value,
   request_type: undefined,
   native_compaction_v2: null,
   billing_type: null,
   billing_mode: null,
+})
+
+const advancedCount = computed(() => {
+  const f = filters.value
+  return [f.group_id, f.request_type, f.native_compaction_v2, f.billing_type, f.billing_mode]
+    .filter(value => value != null && value !== '').length
 })
 
 const pagination = reactive({
@@ -419,11 +443,11 @@ const modelOptionValues = ref<string[]>([])
 
 const apiKeyOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('usage.allApiKeys') },
-  ...apiKeys.value.map((key) => ({ value: key.id, label: key.name })),
+  ...apiKeys.value.map((key) => ({ value: key.id, label: displayWorkspaceName(key.name) })),
 ])
 const groupOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allGroups') },
-  ...groups.value.map((group) => ({ value: group.id, label: group.name })),
+  ...groups.value.map((group) => ({ value: group.id, label: displayWorkspaceName(group.name) })),
 ])
 const modelOptions = computed<SelectOption[]>(() => [
   { value: null, label: t('admin.usage.allModels') },
@@ -459,7 +483,11 @@ const loadLogs = async () => {
       signal: controller.signal,
     })
     if (!controller.signal.aborted) {
-      usageLogs.value = res.items
+      usageLogs.value = localPreview ? res.items.map(row => ({
+        ...row,
+        api_key: row.api_key && { ...row.api_key, name: displayWorkspaceName(row.api_key.name) },
+        group: row.group && { ...row.group, name: displayWorkspaceName(row.group.name) },
+      })) : res.items
       pagination.total = res.total
     }
   } catch (error: any) {
@@ -526,7 +554,7 @@ const loadChartData = async () => {
     })
     if (seq !== chartReqSeq) return
     trendData.value = snapshot.trend || []
-    groupStats.value = snapshot.groups || []
+    groupStats.value = (snapshot.groups || []).map(item => ({ ...item, group_name: displayWorkspaceName(item.group_name) }))
   } catch (error) {
     if (seq !== chartReqSeq) return
     console.error('Failed to load chart data:', error)
@@ -700,7 +728,7 @@ const exportToCSV = async () => {
     ]
     const rows = allLogs.map((log) => [
       log.created_at,
-      log.api_key?.name || '',
+      displayWorkspaceName(log.api_key?.name || ''),
       log.model,
       formatReasoningEffort(log.reasoning_effort),
       log.inbound_endpoint || '',
@@ -738,12 +766,13 @@ const exportToCSV = async () => {
 }
 
 const ALWAYS_VISIBLE = ['created_at']
-const DEFAULT_HIDDEN_COLUMNS = ['user_agent']
+const DEFAULT_HIDDEN_COLUMNS = ['user_agent', 'request_id']
 const HIDDEN_COLUMNS_KEY = 'user-usage-hidden-columns'
 
 const allColumns = computed<Column[]>(() => [
   { key: 'api_key', label: t('usage.apiKeyFilter'), sortable: false },
   { key: 'model', label: t('usage.model'), sortable: true },
+  { key: 'request_id', label: t('admin.usage.requestId'), sortable: false },
   { key: 'reasoning_effort', label: t('usage.reasoningEffort'), sortable: false },
   { key: 'endpoint', label: t('usage.endpoint'), sortable: false },
   { key: 'ip_address', label: 'IP', sortable: false },
@@ -896,7 +925,9 @@ const loadErrors = async () => {
       sort_order: errorSortOrder.value,
     })
     if (seq !== errorReqSeq) return
-    errorRows.value = resp.items
+    errorRows.value = localPreview ? resp.items.map(row => ({
+      ...row, key_name: displayWorkspaceName(row.key_name || ''), group_name: displayWorkspaceName(row.group_name || ''),
+    })) : resp.items
     errorTotal.value = resp.total
   } catch (error) {
     if (seq !== errorReqSeq) return
@@ -934,6 +965,7 @@ const switchToErrors = () => {
 
 onMounted(() => {
   loadSavedColumns()
+  if (hasLinkedKey) hiddenColumns.delete('request_id')
   loadSavedErrColumns()
   document.addEventListener('click', handleColumnClickOutside)
   void loadFilterOptions()

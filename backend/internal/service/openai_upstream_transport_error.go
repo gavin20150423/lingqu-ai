@@ -101,6 +101,18 @@ func (s *OpenAIGatewayService) handleOpenAIUpstreamTransportError(ctx context.Co
 	if isClientCanceledTransportError(ctx, err) {
 		return err
 	}
+	if errors.Is(err, errOpenAIPilotHeaderTimeout) {
+		appendOpsUpstreamError(c, OpsUpstreamErrorEvent{
+			ProxyID: opsUpstreamProxyID(account), ProxyName: opsUpstreamProxyName(account),
+			Platform: account.Platform, AccountID: account.ID, AccountName: account.Name,
+			UpstreamStatusCode: http.StatusGatewayTimeout, Kind: "first_output_timeout",
+			Message: "Upstream response headers timed out", Passthrough: passthrough,
+		})
+		return &UpstreamFailoverError{
+			StatusCode:   http.StatusGatewayTimeout,
+			ResponseBody: []byte(`{"error":{"type":"first_output_timeout","message":"Upstream response headers timed out"}}`),
+		}
+	}
 	safeErr := sanitizeUpstreamErrorMessage(err.Error())
 	setOpsUpstreamError(c, 0, safeErr, "")
 	appendOpsUpstreamError(c, OpsUpstreamErrorEvent{

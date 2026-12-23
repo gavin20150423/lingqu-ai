@@ -24,6 +24,8 @@ type PlazaOfficialPricing struct {
 type PlazaModel struct {
 	Name            string
 	Platform        string
+	ContextWindow   int64
+	VideoTariffs    []PlazaVideoTariff
 	Pricing         *ChannelModelPricing
 	OfficialPricing *PlazaOfficialPricing
 	// LongContextBasis 多档时的计价基准（整单 / 仅超出部分），单档为空。
@@ -123,25 +125,7 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 	order := make([]int64, 0, len(groups))
 	for i := range groups {
 		g := &groups[i]
-		byGroup[g.ID] = &PlazaGroup{
-			ID:                        g.ID,
-			Name:                      g.Name,
-			Description:               g.Description,
-			I18n:                      g.I18n,
-			Platform:                  g.Platform,
-			SubscriptionType:          g.SubscriptionType,
-			RateMultiplier:            g.RateMultiplier,
-			PeakRateEnabled:           g.PeakRateEnabled,
-			PeakStart:                 g.PeakStart,
-			PeakEnd:                   g.PeakEnd,
-			PeakRateMultiplier:        g.PeakRateMultiplier,
-			IsExclusive:               g.IsExclusive,
-			ImageRateIndependent:      g.ImageRateIndependent,
-			ImageRateMultiplier:       g.ImageRateMultiplier,
-			VideoRateIndependent:      g.VideoRateIndependent,
-			VideoRateMultiplier:       g.VideoRateMultiplier,
-			LongContextPricingEnabled: g.LongContextPricingEnabled,
-		}
+		byGroup[g.ID] = newPlazaGroup(g)
 		groupEnt[g.ID] = g
 		order = append(order, g.ID)
 	}
@@ -226,6 +210,28 @@ func (s *ModelPlazaService) ListGroups(ctx context.Context) ([]PlazaGroup, error
 		return out[i].Name < out[j].Name
 	})
 	return out, nil
+}
+
+func newPlazaGroup(g *Group) *PlazaGroup {
+	return &PlazaGroup{
+		ID:                        g.ID,
+		Name:                      g.Name,
+		Description:               g.Description,
+		I18n:                      g.I18n,
+		Platform:                  g.Platform,
+		SubscriptionType:          g.SubscriptionType,
+		RateMultiplier:            g.RateMultiplier,
+		PeakRateEnabled:           g.PeakRateEnabled,
+		PeakStart:                 g.PeakStart,
+		PeakEnd:                   g.PeakEnd,
+		PeakRateMultiplier:        g.PeakRateMultiplier,
+		IsExclusive:               g.IsExclusive,
+		ImageRateIndependent:      g.ImageRateIndependent,
+		ImageRateMultiplier:       g.ImageRateMultiplier,
+		VideoRateIndependent:      g.VideoRateIndependent,
+		VideoRateMultiplier:       g.VideoRateMultiplier,
+		LongContextPricingEnabled: g.LongContextPricingEnabled,
+	}
 }
 
 // fillDisplayPricing 把模型的展示定价换成实收口径：

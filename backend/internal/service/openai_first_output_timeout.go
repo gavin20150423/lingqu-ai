@@ -313,6 +313,59 @@ type openAIFirstOutputHeaderGuard struct {
 	once    sync.Once
 }
 
+// A compatibility bridge may detach its upstream request to drain usage after
+// a disconnect. Guard header wait on the detached request itself. The timer is
+// stopped before returning the response so it cannot truncate a healthy stream.
+func (s *OpenAIGatewayService) doOpenAIUpstreamWithPilot(ctx context.Context, req *http.Request, proxyURL string, account *Account) (*http.Response, error) {
+	timeout := SubPilotAttemptTimeoutFromContext(ctx)
+	if remaining, ok := subPilotRetryRemainingAt(ctx, time.Now()); ok {
+		if remaining <= 0 {
+			return nil, errOpenAIPilotHeaderTimeout
+		}
+		if timeout <= 0 || remaining < timeout {
+			timeout = remaining
+		}
+	}
+	if timeout <= 0 {
+		return s.doOpenAIUpstream(req, proxyURL, account)
+	}
+	guardedCtx, guard := newOpenAIFirstOutputHeaderGuard(req.Context(), func() {}, time.Now().Add(timeout))
+	resp, err := s.doOpenAIUpstream(req.WithContext(guardedCtx), proxyURL, account)
+	if guard.stopHeaderWait() && !openAIUpstreamRequestMayHaveReachedUpstreamViaPlugin(err) && ctx.Err() == nil {
+		if resp != nil && resp.Body != nil {
+			_ = resp.Body.Close()
+		}
+		guard.close()
+		return nil, errOpenAIPilotHeaderTimeout
+	}
+	if resp != nil && resp.Body != nil {
+		resp.Body = &openAIRequestContextReadCloser{ReadCloser: resp.Body, cleanup: guard.close}
+	} else {
+		guard.close()
+	}
+	return resp, err
+}
+
+var errOpenAIPilotHeaderTimeout = fmt.Errorf("upstream response header timeout: %w", context.DeadlineExceeded)
+
+func serviceBudgetForOpenAIWS(ctx context.Context, configured time.Duration) time.Duration {
+	if remaining, ok := subPilotRetryRemainingAt(ctx, time.Now()); ok && (configured <= 0 || remaining < configured) {
+		return remaining
+	}
+	return configured
+}
+
+func withOpenAIPilotTurnLimits(ctx, turnCtx context.Context) context.Context {
+	turn := metadataFromContext(turnCtx)
+	if turn == nil {
+		return ctx
+	}
+	return updateRequestMetadata(ctx, false, func(md *RequestMetadata) {
+		md.SubPilotAttemptTimeoutMS = turn.SubPilotAttemptTimeoutMS
+		md.SubPilotRetryDeadlineUnixMS = turn.SubPilotRetryDeadlineUnixMS
+	}, nil)
+}
+
 func newOpenAIFirstOutputHeaderGuard(
 	ctx context.Context,
 	release context.CancelFunc,

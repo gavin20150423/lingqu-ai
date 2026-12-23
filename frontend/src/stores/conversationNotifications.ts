@@ -2,6 +2,7 @@ import { defineStore } from 'pinia'
 import { onScopeDispose, ref } from 'vue'
 import { conversationsAPI } from '@/api'
 import { adminAPI } from '@/api/admin'
+import type { AdminUnreadSummary } from '@/api/admin/conversations'
 
 type ConversationUnreadScope = 'admin' | 'user'
 type PollingTimer = ReturnType<typeof setTimeout>
@@ -11,6 +12,10 @@ const CONVERSATION_UNREAD_SCOPES: readonly ConversationUnreadScope[] = ['admin',
 
 export const useConversationNotificationStore = defineStore('conversationNotifications', () => {
   const adminUnreadCount = ref(0)
+  const adminNoticeVisible = ref(false)
+  let adminOwner: number | null = null
+  let newestNotifiedMessage = 0
+  let noticeTimer: PollingTimer | undefined
   const userUnreadCount = ref(0)
   const loading = ref(false)
 
@@ -65,7 +70,7 @@ export const useConversationNotificationStore = defineStore('conversationNotific
     const requestToken = {}
     inFlightRequestTokens[scope] = requestToken
     loading.value = true
-    let apiRequest: Promise<{ count: number }>
+    let apiRequest: Promise<AdminUnreadSummary>
     try {
       apiRequest = scope === 'admin'
         ? adminAPI.conversations.unreadCount()
@@ -76,14 +81,25 @@ export const useConversationNotificationStore = defineStore('conversationNotific
 
     const requestPromise = apiRequest
       .then((result) => {
+        const count = scope === 'admin' ? result.message_count ?? result.count : result.count
         if (requestGenerations[scope] === requestGeneration) {
-          setUnreadCount(scope, result.count)
+          const previous = currentUnreadCount(scope)
+          setUnreadCount(scope, count)
+          if (scope === 'admin' && adminOwner !== null) {
+            const latest = result.latest_message_id ?? 0
+            // The legacy endpoint only returned the number of unread tickets.
+            if (adminUnreadCount.value && (latest > newestNotifiedMessage || count > previous)) {
+              newestNotifiedMessage = Math.max(newestNotifiedMessage, latest)
+              adminNoticeVisible.value = true
+              scheduleNoticeDismissal()
+            }
+          }
           lastFetchedAt[scope] = Date.now()
           if (pollingScopes.has(scope) && isVisible()) {
             schedulePolling(scope, POLL_INTERVAL_MS)
           }
         }
-        return result.count
+        return count
       })
       .catch((error) => {
         console.error('Failed to fetch conversation unread count:', error)
@@ -105,6 +121,7 @@ export const useConversationNotificationStore = defineStore('conversationNotific
     const normalized = Math.max(0, Number.isFinite(count) ? count : 0)
     if (scope === 'admin') {
       adminUnreadCount.value = normalized
+      if (!normalized) dismissAdminNotice()
       return
     }
     userUnreadCount.value = normalized
@@ -142,6 +159,7 @@ export const useConversationNotificationStore = defineStore('conversationNotific
   }
 
   function handleVisibilityChange(): void {
+    scheduleNoticeDismissal()
     if (!isVisible()) {
       for (const scope of pollingScopes) {
         clearPollingTimer(scope)
@@ -187,23 +205,74 @@ export const useConversationNotificationStore = defineStore('conversationNotific
     if (pollingScopes.size === 0) unregisterVisibilityListener()
   }
 
-  function reset(): void {
-    stopPolling()
-    for (const scope of CONVERSATION_UNREAD_SCOPES) {
-      requestGenerations[scope]++
-      delete inFlightRequestTokens[scope]
-      delete inFlightRequests[scope]
-      lastFetchedAt[scope] = null
+  function scheduleNoticeDismissal(): void {
+    pauseNoticeDismissal()
+    if (adminNoticeVisible.value && isVisible()) {
+      noticeTimer = setTimeout(dismissAdminNotice, 12000)
     }
-    adminUnreadCount.value = 0
-    userUnreadCount.value = 0
+  }
+
+  function pauseNoticeDismissal(): void {
+    clearTimeout(noticeTimer)
+  }
+
+  function dismissAdminNotice(): void {
+    pauseNoticeDismissal()
+    adminNoticeVisible.value = false
+  }
+
+  // The layout remounts on most admin routes. Preserve the notification and
+  // pending request across those changes, but never across users or portals.
+  function openAdminInbox(userID: number): void {
+    if (adminOwner !== userID) {
+      closeAdminInbox()
+      adminOwner = userID
+    }
+    startPolling('admin')
+  }
+
+  function closeAdminInbox(): void {
+    resetScope('admin')
+    adminOwner = null
+    newestNotifiedMessage = 0
+  }
+
+  async function refreshAfterAdminRead(): Promise<void> {
+    // A request started before the read may contain the old count. Always
+    // follow it with a fresh one if the same admin is still signed in.
+    const generation = requestGenerations.admin
+    if (inFlightRequests.admin) await inFlightRequests.admin
+    if (adminOwner !== null && generation === requestGenerations.admin) {
+      await fetchUnreadCount('admin')
+    }
+  }
+
+  function resetScope(scope: ConversationUnreadScope): void {
+    stopPolling(scope)
+    requestGenerations[scope]++
+    delete inFlightRequestTokens[scope]
+    delete inFlightRequests[scope]
+    lastFetchedAt[scope] = null
+    setUnreadCount(scope, 0)
     updateLoading()
+  }
+
+  function reset(): void {
+    closeAdminInbox()
+    resetScope('user')
   }
 
   onScopeDispose(reset)
 
   return {
     adminUnreadCount,
+    adminNoticeVisible,
+    openAdminInbox,
+    closeAdminInbox,
+    dismissAdminNotice,
+    pauseNoticeDismissal,
+    scheduleNoticeDismissal,
+    refreshAfterAdminRead,
     userUnreadCount,
     loading,
     fetchUnreadCount,

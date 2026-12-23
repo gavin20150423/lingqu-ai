@@ -1,9 +1,12 @@
 <template>
-  <header class="glass sticky top-0 z-30 border-b border-gray-200/50 dark:border-dark-700/50">
-    <div class="flex h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6">
+  <header class="app-top glass sticky top-0 z-30 border-b border-gray-200/50 dark:border-dark-700/50">
+    <div class="app-toolbar flex h-16 items-center justify-between gap-2 px-2 sm:px-4 md:px-6">
       <!-- Left: Mobile Menu Toggle + Page Title -->
-      <div class="flex shrink-0 items-center gap-2 sm:gap-4">
+      <div class="app-title flex min-w-0 items-center gap-2 sm:gap-4">
         <button
+          id="app-drawer-trigger"
+          aria-controls="app-rail"
+          :aria-expanded="appStore.mobileOpen"
           @click="toggleMobileSidebar"
           class="btn-ghost btn-icon lg:hidden"
           :aria-label="t('common.toggleMenu')"
@@ -11,7 +14,18 @@
           <Icon name="menu" size="md" />
         </button>
 
-        <div class="hidden lg:block">
+        <template v-if="adminPage">
+          <button type="button" class="admin-rail-switch hidden lg:block" aria-controls="app-rail"
+            :aria-expanded="!appStore.sidebarCollapsed" :aria-label="appStore.sidebarCollapsed ? t('nav.expand') : t('nav.collapse')"
+            @click="appStore.toggleSidebar()">
+            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.6" aria-hidden="true">
+              <rect x="3" y="4" width="18" height="16" rx="3" /><path d="M9 4v16" />
+            </svg>
+          </button>
+          <span class="hidden lg:block" aria-hidden="true"></span>
+          <h1 :title="pageDescription || pageTitle">{{ pageTitle }}</h1>
+        </template>
+        <div v-else class="hidden lg:block">
           <h1 class="text-lg font-semibold text-gray-900 dark:text-white">
             {{ pageTitle }}
           </h1>
@@ -21,9 +35,9 @@
         </div>
       </div>
 
-      <!-- Right: Announcements + Docs + Language + Subscriptions + Balance + User Dropdown -->
-      <div class="flex min-w-0 items-center gap-1 sm:gap-3">
-        <!-- Announcement Bell -->
+      <!-- Workspace controls -->
+      <div class="app-tools flex min-w-0 items-center gap-1 sm:gap-3">
+        <ThemeButton :light-label="t('home.switchToLight')" :dark-label="t('home.switchToDark')" />
         <AnnouncementBell v-if="user" />
 
         <!-- Docs Link -->
@@ -50,6 +64,17 @@
           <span class="hidden sm:inline">{{ t('nav.modelPlaza') }}</span>
         </router-link>
 
+        <router-link
+          v-if="authStore.isAdmin && !authStore.isSimpleMode && route.path.startsWith('/admin')"
+          to="/dashboard"
+          :title="t('nav.adminMenu.switchPortal')"
+          :aria-label="t('nav.adminMenu.switchPortal')"
+          class="admin-portal flex items-center gap-1.5 rounded-lg border border-gray-200 px-2.5 py-1.5 text-sm font-medium hover:bg-gray-100 dark:border-dark-700 dark:hover:bg-dark-800"
+        >
+          <Icon name="user" size="sm" />
+          <span class="hidden md:inline">{{ t('nav.adminMenu.switchPortal') }}</span>
+        </router-link>
+
         <!-- Language Switcher -->
         <LocaleSwitcher />
 
@@ -59,7 +84,7 @@
         <!-- Balance Display -->
         <div
           v-if="user"
-          class="group relative hidden items-center gap-2 rounded-xl bg-primary-50 px-3 py-1.5 dark:bg-primary-900/20 sm:flex"
+          class="admin-balance group relative hidden items-center gap-2 rounded-xl bg-primary-50 px-3 py-1.5 dark:bg-primary-900/20 sm:flex"
         >
           <svg
             class="h-4 w-4 text-primary-600 dark:text-primary-400"
@@ -110,7 +135,7 @@
             class="flex items-center gap-2 rounded-xl p-1.5 transition-colors hover:bg-gray-100 dark:hover:bg-dark-800"
             :aria-label="t('common.userMenu')"
           >
-            <div class="flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 text-sm font-medium text-white shadow-sm">
+            <div class="admin-avatar flex h-8 w-8 items-center justify-center overflow-hidden rounded-xl bg-gradient-to-br from-primary-500 to-primary-600 text-sm font-medium text-white shadow-sm">
               <img
                 v-if="avatarUrl"
                 :src="avatarUrl"
@@ -120,10 +145,10 @@
               <span v-else>{{ userInitials }}</span>
             </div>
             <div class="hidden text-left md:block">
-              <div class="text-sm font-medium text-gray-900 dark:text-white">
+              <div class="account-name text-sm font-medium text-gray-900 dark:text-white">
                 {{ displayName }}
               </div>
-              <div class="text-xs text-gray-500 dark:text-dark-400">
+              <div class="text-xs text-gray-500 dark:text-dark-400" :class="{ 'sr-only': adminPage }">
                 {{ t('admin.users.roles.' + user.role) }}
               </div>
             </div>
@@ -260,6 +285,7 @@ import { useAdminSettingsStore } from '@/stores/adminSettings'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import SubscriptionProgressMini from '@/components/common/SubscriptionProgressMini.vue'
 import AnnouncementBell from '@/components/common/AnnouncementBell.vue'
+import ThemeButton from './ThemeButton.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { sanitizeUrl } from '@/utils/url'
 import { FeatureFlags, isFeatureFlagEnabled } from '@/utils/featureFlags'
@@ -274,6 +300,7 @@ const authStore = useAuthStore()
 const adminSettingsStore = useAdminSettingsStore()
 const onboardingStore = useOnboardingStore()
 
+const adminPage = computed(() => authStore.isAdmin && route.path.startsWith('/admin/'))
 const user = computed(() => authStore.user)
 const dropdownOpen = ref(false)
 const dropdownRef = ref<HTMLElement | null>(null)

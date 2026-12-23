@@ -105,11 +105,12 @@ vi.mock('@/stores/app', () => ({
   }),
 }))
 
+const routeQuery = vi.hoisted(() => ({} as Record<string, string>))
 vi.mock('vue-router', async () => {
   const actual = await vi.importActual<typeof import('vue-router')>('vue-router')
   return {
     ...actual,
-    useRoute: () => ({ query: {} }),
+    useRoute: () => ({ query: routeQuery }),
   }
 })
 
@@ -179,6 +180,20 @@ function mountUsageView() {
 }
 
 describe('user UsageView', () => {
+  it('opens chat usage with the matching key, model and request ID column', async () => {
+    Object.assign(routeQuery, { api_key_id: '7', model: 'gpt-test' })
+    try {
+      const wrapper = mountUsageView()
+      await flushPromises()
+      expect(query).toHaveBeenCalledWith(expect.objectContaining({ api_key_id: 7, model: 'gpt-test' }), expect.anything())
+      expect(wrapper.findComponent(UsageTable).props('columns')).toContainEqual(expect.objectContaining({ key: 'request_id' }))
+      wrapper.unmount()
+    } finally {
+      delete routeQuery.api_key_id
+      delete routeQuery.model
+    }
+  })
+
   beforeEach(() => {
     query.mockReset()
     getStats.mockReset()
@@ -274,6 +289,25 @@ describe('user UsageView', () => {
     resolveFirst({ items: [{ id: 1 }], total: 10 })
     await flushPromises()
     expect(table.props()).toMatchObject({ rows: [{ id: 3 }], total: 55, loading: false })
+    wrapper.unmount()
+  })
+
+  it('starts on records and keeps expanded filters across chart visits', async () => {
+    const wrapper = mountUsageView()
+    await flushPromises()
+    const tabs=wrapper.findAll('.usage-switch button')
+    expect(tabs[0].attributes('aria-pressed')).toBe('true')
+    const filters = wrapper.get('.usage-filters')
+    filters.element.querySelector('select-stub')?.setAttribute('aria-expanded', 'true')
+    expect(filters.classes()).not.toContain('is-expanded')
+    await wrapper.get('.usage-actions [aria-expanded]').trigger('click')
+    expect(filters.classes()).toContain('is-expanded')
+    await tabs[1].trigger('click')
+    expect(tabs[1].attributes('aria-pressed')).toBe('true')
+    expect(wrapper.findComponent(UsageTable).exists()).toBe(false)
+    await tabs[0].trigger('click')
+    expect(wrapper.get('.usage-actions [aria-expanded]').attributes('aria-expanded')).toBe('true')
+    expect(wrapper.findComponent(UsageTable).exists()).toBe(true)
     wrapper.unmount()
   })
 
@@ -385,19 +419,19 @@ describe('user UsageView', () => {
     const wrapper = mountUsageView()
     await flushPromises()
 
-    const latencyHeaders = wrapper.findAll('th').filter((header) => header.text() === 'Latency')
-    expect(latencyHeaders).toHaveLength(1)
-
-    const healthBars = wrapper.findAll('[data-testid="usage-latency-bar"]')
-    expect(healthBars).toHaveLength(1)
-    const healthBar = healthBars[0]
-    const latencyText = healthBar.element.parentElement?.textContent ?? ''
-    expect(latencyText).toContain('First token')
-    expect(latencyText).toContain('Total')
-    expect(latencyText).toContain('12ms')
-    expect(latencyText).toContain('345ms')
-    expect(healthBar.classes()).toContain('from-emerald-500')
-    expect(healthBar.classes()).toContain('to-emerald-500')
+    const columns = wrapper.findComponent(UsageTable).props('columns')
+    expect(columns.filter((col: { label: string }) => col.label === 'Latency')).toHaveLength(1)
+    const compaction = wrapper.findAllComponents(Select).find(select =>
+      select.props('options').some((option: SelectOption) => option.label === 'usage.compactionOnly')
+    )!
+    compaction.vm.$emit('update:modelValue', true)
+    compaction.vm.$emit('change', true)
+    await flushPromises()
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ native_compaction_v2: true, page: 1 }), expect.anything())
+    await wrapper.findAll('button').find(button => button.text() === 'Reset')!.trigger('click')
+    await flushPromises()
+    expect(query).toHaveBeenLastCalledWith(expect.objectContaining({ native_compaction_v2: null, page: 1 }), expect.anything())
+    wrapper.unmount()
   })
 
   it('exports csv with current filters and without admin-only fields', async () => {

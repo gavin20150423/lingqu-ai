@@ -33,6 +33,13 @@
             >
               {{ t('channelMonitorV2.admin.tabV2') }}
             </button>
+            <button v-if="isChannelMonitorV2Mode() || adminMonitorTab === 'quality'" type="button" role="tab"
+              class="tab flex-1 whitespace-nowrap sm:flex-none"
+              :class="{ 'tab-active': adminMonitorTab === 'quality' }"
+              :aria-selected="adminMonitorTab === 'quality'"
+              @click="adminMonitorTab = 'quality'">
+              鹈鹕骑车巡检
+            </button>
             <button
               type="button"
               role="tab"
@@ -48,6 +55,12 @@
       </header>
 
       <MonitorSettingsPanel v-if="adminMonitorTab === 'v2'" />
+      <template v-else-if="adminMonitorTab === 'quality'">
+        <QualityPlans v-if="isChannelMonitorV2Mode()" />
+        <p v-else role="status" class="rounded-xl bg-white p-5 text-sm text-gray-600 dark:bg-dark-800 dark:text-dark-300">
+          鹈鹕骑车巡检需要启用渠道监控并切换至 V2 模式。当前环境无法管理巡检计划。
+        </p>
+      </template>
 
       <TablePageLayout v-else>
       <template #filters>
@@ -169,7 +182,8 @@
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed, onMounted, onUnmounted, watch } from 'vue'
+import { ref, reactive, computed, onMounted, onUnmounted, watch, inject, defineAsyncComponent } from 'vue'
+import { routerKey } from 'vue-router'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
@@ -199,12 +213,22 @@ import MonitorActionsCell from '@/components/admin/monitor/MonitorActionsCell.vu
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 import MonitorSettingsPanel from '@/features/channel-monitor-v2/MonitorSettingsPanel.vue'
-import { isChannelMonitorV1Mode } from '@/utils/featureFlags'
+import { isChannelMonitorV1Mode, isChannelMonitorV2Mode } from '@/utils/featureFlags'
 
 const { t } = useI18n()
 const appStore = useAppStore()
 const isV1Mode = computed(() => isChannelMonitorV1Mode())
-const adminMonitorTab = ref<'v2' | 'legacy'>(isChannelMonitorV1Mode() ? 'legacy' : 'v2')
+const QualityPlans = defineAsyncComponent(() => import('@/features/channel-monitor-v2/QualityPlans.vue'))
+const router = inject(routerKey, null)
+type MonitorTab = 'v2' | 'quality' | 'legacy'
+const defaultTab = (): MonitorTab => isV1Mode.value ? 'legacy' : 'v2'
+function activeTab(): MonitorTab {
+  const requested = router?.currentRoute.value.query.tab
+  if (requested === 'legacy' || requested === 'v2') return requested
+  return requested === 'quality' ? 'quality' : defaultTab()
+}
+const adminMonitorTab = ref<MonitorTab>(activeTab())
+if (router) watch(activeTab, value => { adminMonitorTab.value = value })
 const {
   providerLabel,
   providerBadgeClass,
@@ -383,6 +407,9 @@ async function confirmDelete() {
 }
 
 watch(adminMonitorTab, (tab) => {
+  if (router && activeTab() !== tab) {
+    void router.replace({ query: { ...router.currentRoute.value.query, tab: tab === defaultTab() ? undefined : tab } })
+  }
   if (tab === 'legacy' && monitors.value.length === 0) void reload()
 })
 onMounted(() => {

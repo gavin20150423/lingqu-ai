@@ -1639,6 +1639,7 @@ func (h *AuthHandler) bindPendingOAuthLogin(c *gin.Context, provider string) {
 
 	user, err := h.authService.ValidatePasswordCredentials(c.Request.Context(), strings.TrimSpace(req.Email), req.Password)
 	if err != nil {
+		h.recordLoginFailure(c, err)
 		response.ErrorFrom(c, err)
 		return
 	}

@@ -39,6 +39,16 @@ This project uses a custom migration runner (`internal/repository/migrations_run
 - Regular migrations (`*.sql`): executed in a transaction.
 - Non-transactional migrations (`*_notx.sql`): split by statement and executed without transaction (for `CONCURRENTLY`).
 
+### 历史订阅目录兼容
+
+`internal/repository/migrations_runner_catalog.go` 按完整文件名识别特定实例的订阅数据脚本。相同编号的表结构和索引迁移仍独立执行，历史 SQL、校验和与已执行记录保持不变。
+
+- 新库没有全部八个具备账号绑定的具名源分组时，236 和 239 的预设套餐记为无操作。已有的 236 套餐保留。后续新增源分组不会触发补录，可从管理端配置商品。不要通过插入虚构账号或修改迁移记录绕过初始化。
+- 正式目录按分组、产品名和五个标准档位匹配。未找到正式目录时，240 到 246 的对应目录维护脚本记为无操作。检测到正式目录缺档或重复时，事务报错退出。先核实缺失的分组和套餐，再按数据备份修复，不要直接更改币种或删除旧档位。
+- 已有正式目录时，240 保护已有账号绑定的分组。243 和 245 通过事务内的可更新临时视图限定正式套餐，排除旧 GPT 四档。脚本执行完立即删除视图，校验失败会整笔回滚。
+
+可使用独立本地 PostgreSQL 运行 `go test -p 1 ./internal/repository -run TestApplyMigrationsSubscriptionCatalog -count=1`。测试只读取 `CATALOG_MIGRATION_TEST_DSN`，使用 127.0.0.1 上临时容器的 `/postgres?sslmode=disable` 连接，需有创建数据库权限。每个场景创建并清理独立数据库。
+
 ```sql
 -- Forward-only migration (recommended)
 ALTER TABLE usage_logs ADD COLUMN IF NOT EXISTS example_column VARCHAR(100);

@@ -77,7 +77,9 @@ func RegisterGatewayRoutes(
 		dispatchCodexModelsGateway(c, h.OpenAIGateway.CodexModels, h.Gateway.CodexModels)
 	}
 	modelsHandler := func(c *gin.Context) {
-		if getGroupPlatform(c) == service.PlatformXiaoAPI && h.XiaoVideo != nil && h.XiaoVideo.EnabledFor(c) {
+		// A video-only group must never fall back to the general model list,
+		// even when its last provider is retired or disabled.
+		if getGroupPlatform(c) == service.PlatformXiaoAPI && h.XiaoVideo != nil {
 			h.XiaoVideo.Models(c)
 			return
 		}

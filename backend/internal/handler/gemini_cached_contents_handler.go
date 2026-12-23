@@ -97,6 +97,7 @@ func (h *GatewayHandler) checkGeminiCachedContentBilling(c *gin.Context, reqLog 
 // GeminiCachedContentsCreate POST /v1beta/cachedContents
 // 创建请求内一次性收取缓存 token 的输入费与整个有效期的存储费。
 func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
+	requestStart := time.Now()
 	apiKey, authSubject, reqLog, ok := h.geminiCachedContentsPreamble(c, "handler.gemini_v1beta.cached_contents.create")
 	if !ok {
 		return
@@ -117,7 +118,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 
 	setOpsRequestContext(c, modelName, false)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(false, false)))
-	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricing(c.Request.Context())
+	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricingAt(c.Request.Context(), requestStart)
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	if decision := h.checkSecurityAudit(c, reqLog, apiKey, authSubject, service.ContentModerationProtocolGemini, modelName, body); decision != nil && !decision.AllowNextStage {
@@ -169,7 +170,10 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 
 	var lastUpstreamErr *service.GeminiCachedContentUpstreamError
 	var ttlRejectedLimit time.Duration
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for attempts := 0; attempts < geminiCachedContentCreateMaxAttempts; {
+		pilot.release(c.Request.Context())
 		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(c.Request.Context(), apiKey.GroupID, "", modelName, excluded, "", int64(0))
 		if err != nil {
 			if failoverClientGone(c) {
@@ -178,6 +182,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			reqLog.Info("gemini.cached_content.account_select_exhausted", zap.Error(err))
 			break
 		}
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if !service.IsGeminiExplicitCacheAccount(account) {
 			if selection.Acquired && selection.ReleaseFunc != nil {
@@ -246,6 +251,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			if errors.As(err, &upErr) {
 				reqLog.Info("gemini.cached_content.upstream_create_failed", zap.Int64("account_id", account.ID), zap.Int("status", upErr.StatusCode))
 				if upErr.RetryableOnOtherAccount() {
+					pilot.fail(c, apiKey, modelName, "", false, &service.UpstreamFailoverError{StatusCode: upErr.StatusCode})
 					lastUpstreamErr = upErr
 					excluded[account.ID] = struct{}{}
 					continue
@@ -288,7 +294,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 		if err != nil {
 			reqLog.Info("gemini.cached_content.storage_charge_rejected", zap.Float64("amount", amount), zap.Error(err))
 			h.cleanupGeminiCachedContentUpstream(reqLog, account, upstream.Name)
-			h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt,
+			h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt, &pilot,
 				service.GeminiCachedContentCreateUsageRequestID(publicID), modelName, mappedModel, int(tokens), 0, usageFields, body)
 			writeGeminiCachedContentBillingError(c, err)
 			return
@@ -320,7 +326,7 @@ func (h *GatewayHandler) GeminiCachedContentsCreate(c *gin.Context) {
 			return
 		}
 
-		h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt,
+		h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt, &pilot,
 			service.GeminiCachedContentCreateUsageRequestID(publicID), modelName, mappedModel, int(tokens), storageTokenHours, usageFields, body)
 		c.JSON(http.StatusOK, service.GeminiCachedContentView(record))
 		return
@@ -404,6 +410,7 @@ func (h *GatewayHandler) GeminiCachedContentsGet(c *gin.Context) {
 // 同一缓存的修改串行执行：上游修改、本地写回与计费都在修改意图的租约内完成，并发的修改返回 409。
 // 上游结果未知或本地写回失败的修改不计费，租约过期后由恢复流程把上游有效期回滚到修改前的到期时间。
 func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
+	requestStart := time.Now()
 	apiKey, _, reqLog, ok := h.geminiCachedContentsPreamble(c, "handler.gemini_v1beta.cached_contents.patch")
 	if !ok {
 		return
@@ -433,7 +440,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 		return
 	}
 	setOpsRequestContext(c, record.Model, false)
-	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricing(c.Request.Context())
+	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricingAt(c.Request.Context(), requestStart)
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	subscription, _ := middleware.GetSubscriptionFromContext(c)
@@ -517,7 +524,7 @@ func (h *GatewayHandler) GeminiCachedContentsPatch(c *gin.Context) {
 	}
 	// 提交前库中的到期时间一直是修改前的值：按本次实际推进的时长收费。
 	if extended := expireTime.Sub(mutation.Baseline()); extended > 0 {
-		h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt,
+		h.submitGeminiCachedContentUsage(c, apiKey, account, subscription, pricingAt, nil,
 			service.GeminiCachedContentPatchUsageRequestID(record.PublicID), record.Model, record.UpstreamModelID(), 0,
 			service.GeminiCachedContentStorageTokenHours(record.TotalTokenCount, extended), record.ChannelUsage, body)
 	}
@@ -668,6 +675,7 @@ func (h *GatewayHandler) submitGeminiCachedContentUsage(
 	account *service.Account,
 	subscription *service.UserSubscription,
 	pricingAt time.Time,
+	pilot *openAIPilotAttempt,
 	requestID string,
 	model string,
 	upstreamModel string,
@@ -697,8 +705,14 @@ func (h *GatewayHandler) submitGeminiCachedContentUsage(
 	clientIP := ip.GetClientIP(c)
 	requestPayloadHash := service.HashUsageRequestPayload(payload)
 	quotaPlatform := service.QuotaPlatform(c.Request.Context(), apiKey)
+	var outcome openAIPilotOutcome
+	if pilot != nil {
+		outcome = pilot.takeSuccess()
+	}
 	h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
+			SubPilotLeaseID:    outcome.leaseID,
+			SubPilotRequestID:  outcome.requestID,
 			Result:             result,
 			APIKey:             apiKey,
 			User:               apiKey.User,

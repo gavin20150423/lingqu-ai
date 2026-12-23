@@ -569,7 +569,29 @@ func buildAccountForCreate(input *CreateAccountInput, accountExtra map[string]an
 		}
 		account.LoadFactor = input.LoadFactor
 	}
+	if err := validateXiaoVideoProtocol(account); err != nil {
+		return nil, err
+	}
 	return account, nil
+}
+
+func validateXiaoVideoProtocol(account *Account) error {
+	if account != nil && account.Platform == PlatformXiaoAPI && !account.acceptsNewVideoJobs() {
+		return infraerrors.BadRequest("XIAOAPI_VIDEO_PROTOCOL_INVALID", "Only the openai_sora video protocol is available")
+	}
+	return nil
+}
+
+// Reject new use of retired protocols and conversion of historical accounts.
+// Full credential replacements must explicitly name the active protocol.
+func validateVideoCredentialChange(account *Account, credentials map[string]any) error {
+	if account == nil || account.Platform != PlatformXiaoAPI {
+		return nil
+	}
+	if err := validateXiaoVideoProtocol(account); err != nil {
+		return err
+	}
+	return validateXiaoVideoProtocol(&Account{Platform: account.Platform, Credentials: credentials})
 }
 
 func validateXiaoAPIAccount(account *Account) error {
@@ -585,11 +607,8 @@ func validateXiaoAPIAccount(account *Account) error {
 	if strings.TrimSpace(account.GetCredential("api_key")) == "" {
 		return infraerrors.BadRequest("XIAOAPI_API_KEY_REQUIRED", "xiaoapi api_key is required")
 	}
-	if account.XiaoVideoProtocol() == "" {
-		return infraerrors.BadRequest("XIAOAPI_VIDEO_PROTOCOL_INVALID", "xiaoapi video_protocol is invalid")
-	}
-	if _, err := videoProviderAdapterForAccount(account); err != nil {
-		return infraerrors.Newf(http.StatusBadRequest, "XIAOAPI_VIDEO_ADAPTER_INVALID", "%v", err)
+	if err := validateXiaoVideoProtocol(account); err != nil {
+		return err
 	}
 	rawBaseURL := strings.TrimSpace(account.GetCredential("base_url"))
 	baseURL, err := url.Parse(rawBaseURL)
@@ -715,6 +734,16 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	account, err := s.accountRepo.GetByID(ctx, id)
 	if err != nil {
 		return nil, err
+	}
+	if input.Type != "" && input.Type != account.Type {
+		if err := validateXiaoVideoProtocol(account); err != nil {
+			return nil, err
+		}
+	}
+	if len(input.Credentials) > 0 {
+		if err := validateVideoCredentialChange(account, input.Credentials); err != nil {
+			return nil, err
+		}
 	}
 	if account.Platform == PlatformTypeSafe && input.Type != "" && input.Type != AccountTypeAPIKey {
 		return nil, errors.New("typesafe accounts only support apikey credentials")
@@ -1029,8 +1058,12 @@ func (s *adminServiceImpl) UpdateAccount(ctx context.Context, id int64, input *U
 	if input.AutoPauseOnExpired != nil {
 		account.AutoPauseOnExpired = *input.AutoPauseOnExpired
 	}
-	if err := validateXiaoAPIAccount(account); err != nil {
-		return nil, err
+	// Keep metadata edits available for historical accounts without changing
+	// their underlying protocol, authentication type or stored credentials.
+	if account.IsXiaoAPI() && account.acceptsNewVideoJobs() {
+		if err := validateXiaoAPIAccount(account); err != nil {
+			return nil, err
+		}
 	}
 
 	// 先验证分组是否存在（在任何写操作之前）
@@ -1286,6 +1319,20 @@ func (s *adminServiceImpl) BulkUpdateAccounts(ctx context.Context, input *BulkUp
 	// UpdateAccount 守卫对齐)。覆盖显式 IDs 与 filter 解析出的 IDs(此处 AccountIDs 已解析完成)。
 	if len(input.Credentials) > 0 {
 		for _, acc := range cachedTargets {
+			if acc.IsXiaoAPI() {
+				// Bulk credentials are merged into the stored JSON object. A patch
+				// to an unrelated field preserves the existing explicit protocol.
+				protocol, changed := input.Credentials[XiaoVideoProtocolCredentialKey]
+				if !changed {
+					protocol = acc.Credentials[XiaoVideoProtocolCredentialKey]
+				}
+				if err := validateVideoCredentialChange(acc, map[string]any{
+					XiaoVideoProtocolCredentialKey: protocol,
+					XiaoVideoAdapterCredentialKey:  input.Credentials[XiaoVideoAdapterCredentialKey],
+				}); err != nil {
+					return nil, err
+				}
+			}
 			if acc != nil && acc.IsCredentialShadow() {
 				return nil, infraerrors.Newf(http.StatusBadRequest, "SPARK_SHADOW_NO_CREDENTIALS",
 					"spark shadow account %d cannot hold credentials; manage credentials on the parent account", acc.ID)

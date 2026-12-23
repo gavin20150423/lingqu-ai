@@ -24,7 +24,6 @@
           <span class="min-w-0 truncate text-base font-semibold">{{ siteName }}</span>
         </div>
         <div class="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
-          <LocaleSwitcher />
           <router-link
             v-if="canAccessModelPlaza"
             to="/model-plaza"
@@ -84,17 +83,17 @@
   </div>
 
   <div v-else ref="stage" class="lingqu-home" data-testid="default-home" :lang="locale" :inert="loginOpen"
-       :class="{ showing, gallery: screen === 1, backwards, paused: !running, reduced }"
+       :class="{ daylight: !isDark, showing, gallery: screen === 1, backwards, paused: !running, reduced }"
        :data-screen="screen + 1" @wheel="wheel">
     <header class="mast">
       <button type="button" class="brand" @click="home">
-        <img :src="homeMark" width="38" height="38" alt="" />
+        <PublicImage :src="homeMark" :asset-key="homeMark === orbitMark ? 'brand/mark.svg' : undefined" width="38" height="38" alt="" />
         <strong>{{ siteName }}</strong>
       </button>
       <nav :aria-label="en ? 'Navigation' : '首页导航'">
+        <ThemeButton :light-label="t('home.switchToLight')" :dark-label="t('home.switchToDark')" />
         <router-link v-if="canAccessModelPlaza" to="/model-plaza">{{ en ? 'Models' : '模型广场' }}</router-link>
         <a v-if="docUrl" :href="docUrl" rel="noopener noreferrer" target="_blank">{{ en ? 'Docs' : '文档' }}</a>
-        <div class="language"><Icon name="globe" /><LocaleSwitcher /></div>
         <router-link class="login" :to="entryPath" :aria-haspopup="isAuthenticated ? undefined : 'dialog'"
                      @click.capture="openLogin($event)">{{ isAuthenticated ? t('home.dashboard') : t('home.login') }}</router-link>
       </nav>
@@ -158,7 +157,7 @@
       <ModelGateway v-if="gatewayVisited" :active="screen === 3" :index="modelIndex" :models="models"
                     :en="en" :running="running" :authenticated="isAuthenticated" :base-url="apiUrl"
                     @select="modelIndex = $event" @login="openLogin($event, '/keys')" />
-      <div v-if="visited" :key="String(showing)" class="portal" aria-hidden="true"><img :src="homeMark" alt="" /></div>
+      <div v-if="visited" :key="String(showing)" class="portal" aria-hidden="true"><PublicImage :src="homeMark" :asset-key="homeMark === orbitMark ? 'brand/mark.svg' : undefined" alt="" /></div>
     </main>
 
     <nav class="chapters" :aria-label="en ? 'Sections' : '首页分屏'">
@@ -206,8 +205,9 @@
 import { computed, defineAsyncComponent, nextTick, onMounted, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAuthStore, useAppStore } from '@/stores'
-import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'
+import ThemeButton from '@/components/layout/ThemeButton.vue'
+import { isDark, toggleTheme } from '@/composables/useAppearance'
 import ModelIcon from '@/components/common/ModelIcon.vue'
 import { DEFAULT_SITE_LOGO, resolveBrandLogo, resolveBrandName } from '@/constants/brand'
 import { sanitizeUrl } from '@/utils/url'
@@ -217,6 +217,7 @@ import ModelGateway from '@/components/home/ModelGateway.vue'
 import ModelOrbit from '@/components/home/ModelOrbit.vue'
 import { useOrbitPair } from '@/components/home/useOrbitPair'
 import orbitMark from '@/components/home/mark.svg'
+import PublicImage from '@/components/common/PublicImage.vue'
 import { works } from '@/components/home/works'
 import i18n from '@/i18n'
 
@@ -262,7 +263,6 @@ const docUrl = computed(() => sanitizeUrl(appStore.cachedPublicSettings?.doc_url
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
 const hasHomeContent = computed(() => homeContent.value.trim().length > 0)
 const compactHomeEnabled = computed(() => appStore.cachedPublicSettings?.compact_home_enabled === true)
-const isDark = ref(document.documentElement.classList.contains('dark'))
 const currentYear = computed(() => new Date().getFullYear())
 const isAuthenticated = computed(() => authStore.isAuthenticated)
 const isAdmin = computed(() => authStore.isAdmin)
@@ -277,12 +277,6 @@ const isHomeContentUrl = computed(() => {
   const content = homeContent.value.trim()
   return content.startsWith('http://') || content.startsWith('https://')
 })
-
-function toggleTheme() {
-  isDark.value = !isDark.value
-  document.documentElement.classList.toggle('dark', isDark.value)
-  localStorage.setItem('theme', isDark.value ? 'dark' : 'light')
-}
 
 const models = computed(() => locale.value === 'en'
   ? [
@@ -334,12 +328,12 @@ const stories = computed(() => en.value ? [
   { lead: 'Turn words into', title: 'Imagery', line: 'From the first sketch to a finished image.', sub: 'Describe the scene, light and feeling.', action: 'Create image', path: '/images' },
   { lead: 'Set a scene', title: 'In motion', line: 'Start with a frame and direct the camera.', sub: 'Shape the action, pace and light.', action: 'Make a video', path: '/videos' },
   { lead: 'From one key to', title: 'Many AIs', line: 'Connect GPT, Claude and Gemini.', sub: 'Use the OpenAI SDK you already know.', action: 'Get API key', path: '/keys' },
-  { lead: 'Bring ideas', title: 'To life', line: 'Build your story with images and video.', sub: 'Keep each shot in one workspace.', action: 'Open studio', path: '/ai-creation' },
+  { lead: 'Bring ideas', title: 'To life', line: 'Build your story with images and video.', sub: 'Keep each shot in one workspace.', action: 'Open studio', path: '/videos?tab=story' },
 ] : [
   { lead: '用一句话', title: '画出想象', line: '给出场景、光线和氛围，', sub: '让脑海里的画面有了第一稿。', action: '开始绘图', path: '/images' },
   { lead: '从一帧到一幕', title: '让画面动起来', line: '从一张图起步，安排动作和运镜，', sub: '让每个镜头接着讲故事。', action: '制作视频', path: '/videos' },
   { lead: '一个 API Key', title: '调用多种模型', line: '用熟悉的 OpenAI SDK，', sub: '接入 GPT、Claude 和 Gemini。', action: '获取密钥', path: '/keys' },
-  { lead: '从灵感出发', title: '创作分镜', line: '用文字构思，用图像定调，', sub: '在同一个工作台完成镜头设计。', action: '进入工作台', path: '/ai-creation' },
+  { lead: '从灵感出发', title: '创作分镜', line: '用文字构思，用图像定调，', sub: '在同一个工作台完成镜头设计。', action: '进入工作台', path: '/videos?tab=story' },
 ])
 const story = computed(() => stories.value[slide.value])
 const destination = computed(() => isAuthenticated.value ? story.value.path : '/login?redirect=' + story.value.path)

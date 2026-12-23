@@ -20,8 +20,10 @@
 
 ### 1.2 推荐调用流程
 
+可导入 [OpenAPI 3.1 接口定义](../frontend/public/video-api.openapi.json)。部署后的下载路径为 `/video-api.openapi.json`。
+
 1. `GET /v1/models`，读取当前 Key 真正可用的模型和能力字段。
-2. 文生视频直接创建；需要平台托管素材时先 `POST /v1/videos/uploads`。
+2. 文生视频可直接创建。图生视频和多素材参考请准备上游可访问的公网 HTTPS 链接。当前渠道的 `supports_uploads` 为 `false`。
 3. `POST /v1/videos` 或 `POST /v1/videos/generations` 创建异步任务，并保存 `job_id` 和 `status_url`。
 4. 从约 5 秒开始轮询任务；长任务逐步退避到 30 秒。
 5. 状态为 `completed` 后使用 `content_url` 下载，建议立即转存到自己的对象存储。
@@ -60,15 +62,13 @@ Authorization: Bearer YOUR_API_KEY
 
 - JSON 接口必须使用 `Content-Type: application/json`，请求体必须是一个完整 JSON 对象。
 - 创建任务的 JSON 读取上限约为 2 MiB；超限或截断后通常返回 `VIDEO_REQUEST_INVALID`。
-- 上传接口必须使用带 boundary 的 `multipart/form-data`。使用 `curl -F`、浏览器 `FormData` 或 SDK 的 multipart 实现，不要手工填写 boundary。
-- 上传请求体还受部署项 `gateway.max_body_size` 限制，实际媒体大小以平台配置和上游模型限制为准。
 - 下载接口返回二进制流，可能透传 `Content-Type`、`Content-Length`、`Content-Range`、`Accept-Ranges`、`Content-Disposition`、`ETag` 等安全响应头。
 
 ### 2.3 URL 和资源隔离
 
 - 外部媒体 URL 必须是上游可访问的绝对 `http://` 或 `https://` URL；不要依赖 Cookie、内网地址或一次性不可复用链接。
 - 不接受 `data:` URL，也不要把 Base64 或媒体字节放进创建任务 JSON。
-- 上传接口返回的 `url` 可以直接作为 `start_frame_url` 或 `guidances.*` 中的媒体 URL。网关会把本地上传 URL 映射为对应上游 URL。
+- 参考素材地址应可由上游直接读取，不需要额外的身份凭据。
 - 上传素材和任务均按 API Key 隔离。Key 不一致、素材已过期或资源不存在时统一按资源不存在处理，不能据此探测其他 Key 的资源。
 
 ### 2.4 错误结构
@@ -91,8 +91,8 @@ HTTP 错误通常为：
 
 | 方法 | 路径 | 说明 | 成功状态 |
 | --- | --- | --- | --- |
-| `GET` | `/v1/models` | 查询当前 Key 可用模型、能力和价格变体 | `200` |
-| `POST` | `/v1/videos/uploads` | 上传图片、视频或音频素材 | `201` |
+| `GET` | `/v1/models` | 查询当前 Key 可用模型、能力和各规格统一售价 | `200` |
+| `POST` | `/v1/videos/uploads` | 兼容保留，当前渠道不提供上传 | `422 VIDEO_UPLOAD_UNSUPPORTED` |
 | `GET` | `/v1/videos/uploads/{media_id}/content` | 读取已上传素材 | `200` / `206` |
 | `POST` | `/v1/videos` | OpenAI 风格创建别名 | `202` |
 | `POST` | `/v1/videos/generations` | 工作台兼容创建路径 | `202` |
@@ -123,25 +123,39 @@ curl -sS "$BASE_URL/v1/models" \
       "id": "seedance-2.0",
       "object": "model",
       "owned_by": "video",
-      "capability_source": "native",
-      "resolutions": ["480p", "720p", "1080p"],
+      "capability_source": "openai_sora",
+      "resolutions": ["720p"],
       "default_resolution": "720p",
       "default_duration": 8,
       "default_aspect_ratio": "16:9",
       "durations": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
       "aspect_ratios": ["16:9", "9:16", "1:1", "4:3", "3:4", "21:9", "9:21"],
-      "supports_audio": true,
+      "supports_audio": false,
+      "supports_uploads": false,
       "supports_guidances": true,
       "supports_start_frame": true,
       "requires_start_frame": false,
       "supports_end_frame": true,
       "max_references": {"image": 4, "video": 3, "audio": 1},
+      "price_offers": [
+        {
+          "billing_unit": "per_second",
+          "resolution": "720p",
+          "unit_price": "0.15",
+          "audio_unit_price": "0",
+          "reference_video_multiplier": 1.5,
+          "currency": "USD",
+          "durations": [4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14, 15],
+          "max_references": {"image": 4, "video": 3, "audio": 1}
+        }
+      ],
       "pricing_variants": [
         {
           "billing_unit": "per_second",
           "resolution": "720p",
-          "unit_price": "0.1",
-          "audio_unit_price": "0.02",
+          "unit_price": "0.15",
+          "audio_unit_price": "0",
+          "reference_video_multiplier": 1.5,
           "currency": "USD"
         }
       ]
@@ -157,8 +171,9 @@ curl -sS "$BASE_URL/v1/models" \
 | `id` | string | 创建任务时传入的公开模型名；可能是管理员映射后的名称 |
 | `object` | string | 固定为 `model` |
 | `owned_by` | string | 视频模型通常为 `video` |
-| `capability_source` | string | `native`、`ctmoai`、`openai_sora`、`custom_json` 或同名模型合并时的 `mixed` |
-| `resolutions` | string[] | 当前 Key 已配置价格且上游支持的分辨率交集 |
+| `capability_source` | string | 当前渠道为 `openai_sora` |
+| `supports_uploads` | boolean | 是否可直接上传本地文件，当前渠道为 `false` |
+| `resolutions` | string[] | 当前 Key 可用且已配置统一售价的分辨率 |
 | `default_resolution` | string | 省略 `resolution` 时使用的默认分辨率 |
 | `default_duration` | integer | 省略 `duration` 时使用的默认秒数 |
 | `default_aspect_ratio` | string | 省略 `aspect_ratio` 时使用的默认比例；未提供时客户端可使用 `16:9` 作为 UI 回退 |
@@ -173,62 +188,19 @@ curl -sS "$BASE_URL/v1/models" \
 | `supports_end_frame` | boolean | 是否支持 `end_frame_url` |
 | `max_references` | object | `image`、`video`、`audio` 三类参考数组的最大数量；缺少某类或为 0 表示不支持 |
 | `supports_watermark` | boolean | 是否支持 `watermark`（如果上游提供） |
-| `reference_video_multiplier` | number | 参考视频可能带来的价格倍率，仅在配置了倍率时返回 |
-| `pricing_variants` | object[] | 价格展示信息，不是最终扣费承诺；最终以任务 `amount` 和 `currency` 为准 |
+| `reference_video_multiplier` | number | 兼容旧客户端的模型级倍率，优先使用分辨率对应的倍率 |
+| `price_offers` | object[] | 单价与适用条件，按分辨率、时长、画幅、首尾帧和参考素材数量筛选 |
+| `pricing_variants` | object[] | 每种分辨率一条统一售价，含计费方式、美元单价和参考视频倍率 |
 
-模型列表会随 Key、分组、账号状态、上游实时目录和管理员定价变化。客户端必须动态读取，不能根据模型名称硬编码能力矩阵。
+模型列表会随 Key、分组、可用能力和定价更新。客户端应动态读取。同一公开模型和分辨率在所有分组使用统一单价、计费方式和参考视频倍率。多条 `price_offers` 同时匹配也只计费一次。
 
-`pricing_variants.billing_unit` 常见为 `per_second` 或 `per_request`。`unit_price`、`audio_unit_price` 是字符串，避免金额在 JSON 浮点数中的精度损失。
+`billing_unit` 为 `per_second` 或 `per_request`。请按十进制读取 `unit_price` 字符串。`audio_unit_price` 为兼容字段，统一定价时为 `"0"`。
 
-## 5. 上传素材
+## 5. 素材链接与历史上传
 
-### 5.1 请求
+新任务直接传入上游可读取的公网 HTTPS 链接。链接有效期要覆盖任务执行时间。请核实所选模型支持的素材类型、数量和时长。当前渠道调用 `POST /v1/videos/uploads` 会返回 `422 VIDEO_UPLOAD_UNSUPPORTED`。
 
-```bash
-curl -i -X POST "$BASE_URL/v1/videos/uploads" \
-  -H "Authorization: Bearer $API_KEY" \
-  -F "file=@opening.webp" \
-  -F "type=images"
-```
-
-表单字段：
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `file` | binary | 要上传的媒体文件；必填 |
-| `type` | string | 推荐传 `images`、`videos` 或 `audios`。原生适配器可忽略此字段，CTMOAI 等上游可能需要它 |
-
-服务端会把 multipart 请求整体转发给所选上游适配器，不会把媒体内容转成 Base64。
-
-### 5.2 响应
-
-```json
-{
-  "media_id": "vidmedia_0123456789abcdef0123456789abcdef",
-  "url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_0123456789abcdef0123456789abcdef/content",
-  "type": "UPLOADED",
-  "expires_at": "2026-09-10T12:00:00Z"
-}
-```
-
-| 字段 | 类型 | 说明 |
-| --- | --- | --- |
-| `media_id` | string | Gavin2API 素材 ID，通常以 `vidmedia_` 开头 |
-| `url` | string | 带鉴权的素材读取地址，可放入创建请求；`public_base_url` 未配置时可能是相对路径 |
-| `type` | string | 上游归一化后的类型，通常为 `UPLOADED` |
-| `expires_at` | RFC 3339 string | 素材过期时间；必须在过期前创建任务 |
-| `media_type` | string | 部分上游返回的媒体集合类型，可能出现 |
-| `mime_type` | string | 部分上游返回的 MIME 类型，可能出现 |
-| `container` | string | 部分上游返回的容器格式，可能出现 |
-| `duration_us` | integer | 部分上游返回的媒体时长，单位微秒，可能出现 |
-
-图片、视频和音频的格式、像素、时长和大小限制由当前上游模型决定。工作台当前的建议值（不是所有上游的固定公共契约）是：图片 PNG/JPEG/WebP，视频 MP4/MOV，音频 MP3/WAV。上传成功只代表素材被上游接收，不代表所选模型支持该素材。
-
-### 5.3 AIStartLab 限制
-
-当当前模型只路由到 `capability_source=openai_sora` 的 AIStartLab 账号时，`POST /v1/videos/uploads` 返回 `422 VIDEO_UPLOAD_UNSUPPORTED`。此时应直接在创建请求中传上游可访问的公网素材 URL；不要把 Gavin2API 上传 URL 当成 AIStartLab 的二进制上传能力。
-
-### 5.4 读取上传素材
+### 5.1 读取历史上传素材
 
 ```bash
 curl -fL "$BASE_URL/v1/videos/uploads/$MEDIA_ID/content" \
@@ -267,13 +239,14 @@ Idempotency-Key: video-order-20260909-0001
 | `prompt` | string | 是 | 场景、主体、动作、镜头和风格描述；不能为空 |
 | `generation_mode` | string | 否 | 例如 `text_to_video`；由上游模型决定是否支持 |
 | `quality` | string | 否 | 由模型能力决定 |
-| `resolution` | string | 否 | 例如 `480p`、`720p`；省略时使用定价规则默认值 |
-| `duration` | integer | 否 | 正整数秒；省略时使用定价规则默认值 |
+| `resolution` | string | 否 | 从模型的 `resolutions` 中选择，建议显式传入 |
+| `duration` | integer | 否 | 正整数秒，建议显式传入 |
+| `max_amount` | number | 否 | 新任务的订单总价上限（美元），允许为 0。超出时返回 `409 VIDEO_PRICE_CHANGED` |
 | `seconds` | integer | 否 | `duration` 的兼容别名；与 `duration` 同时传时数值必须完全一致 |
 | `aspect_ratio` | string | 否 | 例如 `16:9`、`9:16`、`1:1` |
 | `audio` | boolean | 否 | 是否生成音轨，默认 `false`；不能传字符串 |
 | `watermark` | boolean | 否 | 是否添加水印；仅部分上游支持 |
-| `prompt_enhance` | string | 否 | 常见值 `AUTO`、`ON`、`OFF`；仅部分模型支持 |
+| `prompt_enhance` | string | 否 | 当前渠道不支持提示词增强，请省略 |
 | `image_url` | string | 否 | 旧兼容首帧/参考图字段；新接入使用 `start_frame_url` |
 | `start_frame_url` | string | 否 | 首帧绝对 HTTP(S) URL |
 | `end_frame_url` | string | 否 | 尾帧绝对 HTTP(S) URL；多数适配器要求同时提供首帧 |
@@ -293,10 +266,11 @@ curl -i -X POST "$BASE_URL/v1/videos" \
   -d '{
     "model": "seedance-2.0",
     "prompt": "云海之上的仙侠山门，清晨薄雾，镜头缓慢向前推进，电影级光影",
-    "resolution": "480p",
+    "resolution": "720p",
     "duration": 5,
+    "max_amount": 0.75,
     "aspect_ratio": "16:9",
-    "audio": true
+    "audio": false
   }'
 ```
 
@@ -309,8 +283,8 @@ curl -i -X POST "$BASE_URL/v1/videos" \
   "resolution": "720p",
   "duration": 8,
   "aspect_ratio": "16:9",
-  "start_frame_url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_image/content",
-  "end_frame_url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_end/content"
+  "start_frame_url": "https://assets.example.com/start.jpg",
+  "end_frame_url": "https://assets.example.com/end.jpg"
 }
 ```
 
@@ -336,7 +310,7 @@ Content-Type: application/json
 ### 6.7 幂等行为
 
 - 同一 API Key、同一 `Idempotency-Key`、语义相同的请求会返回原任务，不重复创建和扣费。
-- 同一 API Key 下同一个幂等键对应不同 JSON 语义时返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
+- `max_amount` 只限制新任务的总价。仅改变这个值并复用原幂等键时，已有任务沿用原预留金额。改变模型、时长、内容或素材等生成参数需使用新幂等键，否则返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
 - 相同请求正在被其他请求创建时，可能短暂返回 `503 VIDEO_REQUEST_IN_PROGRESS`；稍后使用相同请求体和幂等键重试。
 - 首次请求如果在上游已接收但响应丢失的窗口中超时，不能换新幂等键；必须用原键恢复。
 
@@ -356,12 +330,12 @@ Content-Type: application/json
   "resolution": "720p",
   "duration": 8,
   "aspect_ratio": "16:9",
-  "audio": true,
+  "audio": false,
   "guidances": {
     "image_reference": [
       {
         "image": {
-          "url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_image/content",
+          "url": "https://assets.example.com/reference.jpg",
           "type": "UPLOADED"
         },
         "strength": "MID"
@@ -370,7 +344,7 @@ Content-Type: application/json
     "video_reference_base": [
       {
         "video": {
-          "url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_video/content",
+          "url": "https://assets.example.com/reference.mp4",
           "type": "UPLOADED"
         }
       }
@@ -378,7 +352,7 @@ Content-Type: application/json
     "audio_reference": [
       {
         "audio": {
-          "url": "https://api.gavinteam.online/v1/videos/uploads/vidmedia_audio/content",
+          "url": "https://assets.example.com/reference.mp3",
           "type": "UPLOADED"
         }
       }
@@ -391,7 +365,7 @@ Content-Type: application/json
 
 | 字段 | 说明 |
 | --- | --- |
-| `image_reference[].image.url` | 图片 URL；推荐使用上传响应的 `url` |
+| `image_reference[].image.url` | 上游可读取的图片 HTTPS 地址 |
 | `image_reference[].image.type` | 推荐固定为 `UPLOADED`；公网 URL 仍需满足上游可访问要求 |
 | `image_reference[].strength` | `LOW`、`MID`、`HIGH`；省略或 `AUTO` 会归一化为 `MID` |
 | `image_reference[].order` | 可省略；服务端会按数组顺序重新编号，客户端传入值不会作为最终顺序依据 |
@@ -403,9 +377,9 @@ Content-Type: application/json
 ### 7.3 组合约束
 
 - 首帧或尾帧不能与 `guidances.image_reference` 同时使用。
-- 使用 `end_frame_url` 时，AIStartLab 和 CTMOAI 适配器要求同时有 `start_frame_url`。
+- 使用 `end_frame_url` 时，AIStartLab 适配器要求同时提供 `start_frame_url`。
 - 参考视频或参考音频是否必须同时提供图片，取决于上游；AIStartLab 的能力配置会对此进行校验。
-- 不能把同一请求中的平台上传素材混用为不同上游账号的素材。混用时返回 `422 VIDEO_MEDIA_INVALID`。
+- 使用音频或视频参考时，需至少配一张图片。提供尾帧时，首帧和尾帧合计必须为两张，不能再加其他图片。
 - 模型不支持音轨时传 `audio: true`，或不支持参考素材却发送 `guidances`，通常返回 `422 VIDEO_OPTION_UNSUPPORTED`。
 
 ## 8. 查询任务
@@ -429,7 +403,7 @@ curl -sS "$BASE_URL/v1/videos/jobs/$JOB_ID" \
   "resolution": "720p",
   "duration": 8,
   "aspect_ratio": "16:9",
-  "amount": "0.80000000",
+  "amount": "1.20000000",
   "currency": "USD",
   "created_at": "2026-09-09T12:00:00Z",
   "updated_at": "2026-09-09T12:00:10Z",
@@ -447,7 +421,7 @@ curl -sS "$BASE_URL/v1/videos/jobs/$JOB_ID" \
   "resolution": "720p",
   "duration": 8,
   "aspect_ratio": "16:9",
-  "amount": "0.80000000",
+  "amount": "1.20000000",
   "currency": "USD",
   "created_at": "2026-09-09T12:00:00Z",
   "updated_at": "2026-09-09T12:02:30Z",
@@ -468,7 +442,7 @@ curl -sS "$BASE_URL/v1/videos/jobs/$JOB_ID" \
   "resolution": "720p",
   "duration": 8,
   "aspect_ratio": "16:9",
-  "amount": "0.80000000",
+  "amount": "1.20000000",
   "currency": "USD",
   "created_at": "2026-09-09T12:00:00Z",
   "updated_at": "2026-09-09T12:01:00Z",
@@ -530,7 +504,7 @@ curl -sS "$BASE_URL/v1/videos/jobs?limit=20" \
       "resolution": "720p",
       "duration": 8,
       "aspect_ratio": "16:9",
-      "amount": "0.80000000",
+      "amount": "1.20000000",
       "currency": "USD",
       "created_at": "2026-09-09T12:00:00Z",
       "updated_at": "2026-09-09T12:02:30Z",
@@ -550,7 +524,7 @@ curl -i -X DELETE "$BASE_URL/v1/videos/jobs/$JOB_ID" \
   -H "Authorization: Bearer $API_KEY"
 ```
 
-只有 `pending` 和 `running` 且当前上游适配器提供取消端点时可以取消。成功返回最新任务对象，取消请求没有立即携带明确终态时，继续低频查询。
+当前 OpenAI Sora 兼容渠道不支持主动取消。历史任务在 `pending` 或 `running` 且其原渠道支持取消时仍可操作。取消请求没有立即返回明确终态时，请继续低频查询。
 
 以下情况返回 `409 VIDEO_JOB_NOT_CANCELABLE`：任务已进入 `settling`、已经是 `completed`/`failed`/`canceled`，或当前上游适配器不支持取消。
 
@@ -576,29 +550,29 @@ curl -i "$BASE_URL/v1/videos/jobs/$JOB_ID/content" \
 
 ## 10. 计费和结算
 
-统一异步 API 的计费生命周期：
-
-1. 创建前按照最终模型、分辨率、时长、音轨开关和价格规则计算预冻结金额。
-2. 余额不足返回 `402 INSUFFICIENT_BALANCE`，不会调用上游创建。
-3. 任务创建时余额从可用余额转入冻结余额，任务状态为 `held`。
+1. 创建前按公开模型、分辨率、时长和参考视频计算订单总价。未定价的规格无法生成。若新任务总价超过 `max_amount`，返回 `409 VIDEO_PRICE_CHANGED`，不冻结资金。
+2. 余额不足返回 `402 INSUFFICIENT_BALANCE`。
+3. 任务创建时余额从可用余额转入冻结余额，结算状态为 `held`。
 4. `completed` 捕获冻结金额并将结算状态置为 `captured`。
 5. `failed` 或 `canceled` 释放冻结金额并将结算状态置为 `released`。
 
-常见价格形式：
+订单金额按所选规格的计费方式计算。使用十进制执行全部乘法，最后将总价四舍五入到小数点后 8 位。
 
 ```text
-per_second: 任务金额 = duration × (unit_price + audio_unit_price 当 audio=true)
-per_request: 任务金额 = unit_price（如平台规则配置了音频附加价，再按平台规则叠加）
+per_second    基础金额 = duration × unit_price
+per_request   基础金额 = unit_price
+无参考视频    订单总价 = 基础金额
+有参考视频    订单总价 = 基础金额 × reference_video_multiplier
 ```
 
-参考视频可能应用 `reference_video_multiplier`。由于模型、账号和定价可动态变化，下游不要自行预估或重复扣费，最终金额始终以任务返回的 `amount` 和 `currency` 为准。`amount` 是下游售价，不是上游供应商成本。
+单价为 0 时免费。参考视频倍率仅乘一次。例如每秒 0.15 美元，5 秒视频的总价为 0.75 美元。使用参考视频且倍率为 1.5 时，总价为 1.125 美元。请在提交前按当前报价设置 `max_amount`，最终按任务的 `amount`、`currency` 和 `settlement_status` 核对费用。
 
 ## 11. 状态机和轮询策略
 
 | 状态 | 终态 | 下游动作 |
 | --- | --- | --- |
-| `pending` | 否 | 继续轮询；通常可取消 |
-| `running` | 否 | 继续轮询；通常可取消 |
+| `pending` | 否 | 继续轮询 |
+| `running` | 否 | 继续轮询 |
 | `settling` | 否 | 继续轮询；不可取消 |
 | `completed` | 是 | 下载 `content_url`，记录金额 |
 | `failed` | 是 | 读取 `error`；如需重做，生成新的幂等键 |
@@ -617,13 +591,14 @@ per_request: 任务金额 = unit_price（如平台规则配置了音频附加价
 | 403 | `VIDEO_GENERATION_DISABLED` | 当前 Key 未绑定启用的视频分组 | 联系平台方开通或更换 Key |
 | 404 | `VIDEO_RESOURCE_NOT_FOUND` | 资源不存在、已过期、Key 不匹配或成品尚未可读 | 核对 ID、Key 和任务状态 |
 | 409 | `IDEMPOTENCY_KEY_CONFLICT` | 同一 Key 下幂等键对应不同请求 | 修正业务幂等逻辑 |
+| 409 | `VIDEO_PRICE_CHANGED` | 新任务总价超过 `max_amount` | 刷新模型报价，请用户确认后再提交 |
 | 409 | `VIDEO_JOB_NOT_CANCELABLE` | 任务已进入不可取消状态或上游不支持取消 | 刷新状态，不要重复取消 |
 | 422 | `VIDEO_MODEL_INVALID` | 模型不存在或当前 Key 不可用 | 刷新 `/v1/models` |
 | 422 | `VIDEO_PROMPT_INVALID` | 提示词不符合模型要求 | 修正提示词 |
 | 422 | `VIDEO_RESOLUTION_INVALID` | 分辨率不支持 | 使用模型返回的 `resolutions` |
 | 422 | `VIDEO_DURATION_INVALID` | 时长不支持或非正整数 | 使用模型返回的 `durations`/默认时长 |
 | 422 | `VIDEO_ASPECT_RATIO_INVALID` | 比例不支持 | 使用模型返回的 `aspect_ratios` |
-| 422 | `VIDEO_MEDIA_INVALID` | 素材无效、过期、跨 Key、跨上游账号或组合不合法 | 重新上传并检查模型限制 |
+| 422 | `VIDEO_MEDIA_INVALID` | 素材无效、过期、跨 Key、跨上游账号或组合不合法 | 检查素材链接、有效期和模型限制 |
 | 422 | `VIDEO_UPLOAD_UNSUPPORTED` | 所选上游只接受公网 URL，不支持平台二进制上传 | 改用公网素材 URL |
 | 422 | `VIDEO_REFERENCE_IMAGE_STRENGTH_INVALID` | `strength` 不是 `LOW`、`MID` 或 `HIGH` | 修正字段 |
 | 422 | `VIDEO_OPTION_UNSUPPORTED` | 模型不支持某个选项、参考类型或组合 | 按模型能力移除/调整字段 |
@@ -707,7 +682,7 @@ def create_video() -> dict:
         "resolution": "480p",
         "duration": 5,
         "aspect_ratio": "16:9",
-        "audio": True,
+        "audio": False,
     }
     idempotency_key = f"video-{uuid.uuid4()}"
     headers = {
@@ -805,7 +780,7 @@ const create = await fetch(`${baseUrl}/v1/videos`, {
     resolution: '480p',
     duration: 5,
     aspect_ratio: '16:9',
-    audio: true,
+    audio: false,
   }),
 })
 if (create.status !== 202) throw await readError(create)

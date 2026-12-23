@@ -242,7 +242,7 @@ export default {
         batchCompleted: '已完成 {count} 个账号的倍率探测',
         batchPartial: '倍率探测部分完成：成功 {success} 个，失败 {failed} 个'
       },
-      allPrivacyModes: '全部Privacy状态',
+      allPrivacyModes: '全部隐私状态',
       privacyUnset: '未设置',
       privacyTrainingOff: '已关闭训练数据共享',
       privacyCfBlocked: '被 Cloudflare 拦截，训练可能仍开启',
@@ -466,6 +466,7 @@ export default {
       status: {
         active: '正常',
         inactive: '停用',
+        disabled: '已禁用',
         expired: '已过期',
         error: '错误',
         cooldown: '冷却中',
@@ -917,7 +918,7 @@ export default {
         modelRestrictionDisabledByPassthrough: '自动透传默认忽略模型限制；开启“透传时按账号模型筛选”后，模型限制仅用于筛选候选账号。',
       },
       xiaoapi: {
-        baseUrlHint: '填写可动态切换的 XiaoAPI 视频上游地址',
+        baseUrlHint: '填写兼容 OpenAI / Sora 的视频上游地址',
         apiKeyHint: '填写该视频上游分配的 API Key',
         modelMapping: '模型映射',
         addMapping: '添加映射',
@@ -935,12 +936,12 @@ export default {
         audioPricePerRequest: '音频每条附加价',
         defaultDuration: '默认秒数',
         defaultResolution: '默认',
-        baseUrlRequired: '请填写 XiaoAPI 上游 Base URL',
+        baseUrlRequired: '请填写视频上游 Base URL',
         validation: {
           required: '至少添加一条视频售价',
           modelRequired: '每条售价都必须填写对外模型',
           resolutionRequired: '每条售价都必须填写分辨率',
-          priceInvalid: '每秒售价必须大于或等于 0',
+          priceInvalid: '请填写单价，免费时请明确填写 0',
           audioPriceInvalid: '音频每秒附加价必须大于或等于 0',
           durationInvalid: '默认时长必须是 1 到 3600 秒的整数',
           duplicateRule: '同一模型和分辨率不能重复定价',

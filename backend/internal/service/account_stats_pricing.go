@@ -46,15 +46,16 @@ func resolveAccountStatsCost(
 	if channelService == nil || upstreamModel == "" {
 		return nil
 	}
-	channel, err := channelService.GetChannelForGroup(ctx, groupID)
-	if err != nil || channel == nil {
+	// 和渠道售价共用同一平台解析逻辑。组合分组在异步记账时由
+	// usagePricingContext 恢复实际服务平台，未解析时不能猜测其他平台的成本。
+	lookup, err := channelService.lookupGroupChannel(ctx, groupID)
+	if err != nil || lookup == nil {
 		return nil
 	}
-
-	platform := channelService.GetGroupPlatform(ctx, groupID)
+	channel := lookup.channel
 
 	// 优先级 1：自定义规则（始终尝试）
-	if cost := tryCustomRules(channel, accountID, groupID, platform, upstreamModel, tokens, requestCount, reasoningEffort); cost != nil {
+	if cost := tryCustomRules(channel, accountID, groupID, lookup.platform, upstreamModel, tokens, requestCount, pricingAt, reasoningEffort); cost != nil {
 		return cost
 	}
 
@@ -110,32 +111,39 @@ func tryModelFilePricing(billingService *BillingService, model string, tokens Us
 	return &breakdown.TotalCost
 }
 
-// tryCustomRules 遍历自定义规则，按数组顺序先命中为准。
+// findAccountStatsPricing 为记账和试算选取同一条采购价。按规则顺序先命中为准，返回值只读。
+func findAccountStatsPricing(channel *Channel, accountID, groupID int64, platform, model string) *ChannelModelPricing {
+	if channel == nil {
+		return nil
+	}
+	modelLower := normalizeChannelPricingModelName(model)
+	for i := range channel.AccountStatsPricingRules {
+		rule := &channel.AccountStatsPricingRules[i]
+		if !matchAccountStatsRule(rule, accountID, groupID) {
+			continue
+		}
+		if pricing := findPricingForModel(rule.Pricing, platform, modelLower); pricing != nil {
+			return pricing
+		}
+	}
+	return nil
+}
+
 func tryCustomRules(
 	channel *Channel, accountID, groupID int64,
 	platform, model string, tokens UsageTokens, requestCount int,
-	reasoningEfforts ...string,
+	pricingAt time.Time, reasoningEffort string,
 ) *float64 {
-	reasoningEffort := ""
-	if len(reasoningEfforts) > 0 {
-		reasoningEffort = reasoningEfforts[0]
+	pricing := findAccountStatsPricing(channel, accountID, groupID, platform, model)
+	cost := calculateStatsCost(pricing, tokens, requestCount)
+	if cost != nil {
+		// 采购价只叠加本规则自己的分时和推理倍率。账号倍率由统计查询统一应用。
+		if pricing.BillingMode == "" || pricing.BillingMode == BillingModeToken {
+			*cost *= pricing.TimePricing.MultiplierAt(pricingAt)
+		}
+		*cost *= reasoningEffortBillingMultiplier(reasoningEffort, pricing.ReasoningEffortMultipliers)
 	}
-	modelLower := strings.ToLower(model)
-	for _, rule := range channel.AccountStatsPricingRules {
-		if !matchAccountStatsRule(&rule, accountID, groupID) {
-			continue
-		}
-		pricing := findPricingForModel(rule.Pricing, platform, modelLower)
-		if pricing == nil {
-			continue // 规则匹配但模型不在规则定价中，继续下一条
-		}
-		cost := calculateStatsCost(pricing, tokens, requestCount)
-		if cost != nil {
-			*cost *= reasoningEffortBillingMultiplier(reasoningEffort, pricing.ReasoningEffortMultipliers)
-		}
-		return cost
-	}
-	return nil
+	return cost
 }
 
 // matchAccountStatsRule 检查规则是否匹配指定的 accountID 和 groupID。
@@ -168,7 +176,7 @@ func findPricingForModel(pricingList []ChannelModelPricing, platform, modelLower
 			continue
 		}
 		for _, m := range p.Models {
-			if strings.ToLower(m) == modelLower {
+			if normalizeChannelPricingModelName(m) == modelLower {
 				return p
 			}
 		}
@@ -180,7 +188,7 @@ func findPricingForModel(pricingList []ChannelModelPricing, platform, modelLower
 			continue
 		}
 		for _, m := range p.Models {
-			ml := strings.ToLower(m)
+			ml := normalizeChannelPricingModelName(m)
 			if !strings.HasSuffix(ml, "*") {
 				continue
 			}
@@ -223,14 +231,12 @@ func calculatePerRequestStatsCost(pricing *ChannelModelPricing, requestCount int
 	return &cost
 }
 
-// calculateTokenStatsCost Token 计费。
-// If the pricing has intervals, find the matching interval by total token count
-// and use its prices instead of the flat pricing fields.
+// calculateTokenStatsCost 的阶梯与渠道售价使用相同上下文口径，输出只计价、不参与选档。
 func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *float64 {
 	p := pricing
 	if len(pricing.Intervals) > 0 {
-		totalTokens := tokens.InputTokens + tokens.OutputTokens + tokens.CacheCreationTokens + tokens.CacheReadTokens
-		if iv := FindMatchingInterval(pricing.Intervals, totalTokens); iv != nil {
+		contextTokens := tokens.InputTokens + tokens.CacheCreationTokens + tokens.CacheReadTokens
+		if iv := pricing.GetIntervalForContext(contextTokens); iv != nil {
 			p = &ChannelModelPricing{
 				InputPrice:         iv.InputPrice,
 				OutputPrice:        iv.OutputPrice,
@@ -238,7 +244,7 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 				CacheWrite1hPrice:  iv.CacheWrite1hPrice,
 				CacheWrite12hPrice: iv.CacheWrite12hPrice,
 				CacheReadPrice:     iv.CacheReadPrice,
-				PerRequestPrice:    iv.PerRequestPrice,
+				ImageOutputPrice:   pricing.ImageOutputPrice,
 			}
 		}
 	}
@@ -264,10 +270,24 @@ func calculateTokenStatsCost(pricing *ChannelModelPricing, tokens UsageTokens) *
 		cacheCreationCost +
 		float64(tokens.CacheReadTokens)*deref(p.CacheReadPrice) +
 		float64(tokens.ImageOutputTokens)*deref(p.ImageOutputPrice)
-	if cost <= 0 {
+	// 明确配置的免费 token 需要落 0。nil 会使后续定价逻辑重新按售价或默认价计算。
+	if cost < 0 || (cost == 0 && !hasExplicitFreeTokenUsage(p, tokens)) {
 		return nil
 	}
 	return &cost
+}
+
+func hasExplicitFreeTokenUsage(pricing *ChannelModelPricing, tokens UsageTokens) bool {
+	free := func(count int, price *float64) bool {
+		return count > 0 && price != nil && *price == 0
+	}
+	return free(tokens.InputTokens, pricing.InputPrice) ||
+		free(tokens.OutputTokens, pricing.OutputPrice) ||
+		free(tokens.CacheReadTokens, pricing.CacheReadPrice) ||
+		free(tokens.CacheCreationTokens, pricing.CacheWritePrice) ||
+		free(tokens.CacheCreation1hTokens, pricing.CacheWrite1hPrice) ||
+		free(tokens.CacheCreation12hTokens, pricing.CacheWrite12hPrice) ||
+		free(tokens.ImageOutputTokens, pricing.ImageOutputPrice)
 }
 
 // applyAccountStatsCost resolves the account stats cost for a usage log entry.

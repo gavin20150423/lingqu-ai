@@ -48,7 +48,13 @@
       </template>
 
       <template #actions>
-        <div class="flex justify-end gap-3">
+        <div class="key-actions flex items-center justify-end gap-3">
+          <div class="key-totals" aria-live="polite" v-if="!loading">
+            <strong>{{ pagination.total }}</strong> {{ locale?.startsWith('en') ? 'keys' : '个密钥' }}
+            <span v-if="apiKeys.length">
+              {{ locale?.startsWith('en') ? 'Active on page' : '本页启用' }} {{ apiKeys.filter(key => key.status === 'active').length }}
+            </span>
+          </div>
           <button
             @click="loadApiKeys"
             :disabled="loading"
@@ -104,7 +110,7 @@
           selectable
           row-key="id"
           :selected-keys="selectedIds"
-          :selection-label="(key: ApiKey) => t('keys.bulkEdit.selectKey', { name: key.name })"
+          :selection-label="(key: ApiKey) => t('keys.bulkEdit.selectKey', { name: displayWorkspaceName(key.name) })"
           @update:selected-keys="handleSelectionChange"
           :server-side-sort="true"
           default-sort-key="created_at"
@@ -143,7 +149,7 @@
 
           <template #cell-name="{ value, row }">
             <div class="flex items-center gap-1.5">
-              <span class="font-medium text-gray-900 dark:text-white">{{ value }}</span>
+              <span class="font-medium text-gray-900 dark:text-white">{{ displayWorkspaceName(value) }}</span>
               <Icon
                 v-if="row.ip_whitelist?.length > 0 || row.ip_blacklist?.length > 0"
                 name="shield"
@@ -164,7 +170,7 @@
               >
                 <GroupBadge
                   v-if="row.group"
-                  :name="row.group.name"
+                  :name="displayWorkspaceName(row.group.name)"
                   :platform="row.group.platform"
                   :subscription-type="row.group.subscription_type"
                   :rate-multiplier="row.group.rate_multiplier"
@@ -597,6 +603,9 @@
             <label class="input-label mb-0">{{ t('keys.customKeyLabel') }}</label>
             <button
               type="button"
+              role="switch"
+              :aria-checked="formData.use_custom_key"
+              :aria-label="t('keys.customKeyLabel')"
               @click="formData.use_custom_key = !formData.use_custom_key"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -639,6 +648,9 @@
             <label class="input-label mb-0">{{ t('keys.ipRestriction') }}</label>
             <button
               type="button"
+              role="switch"
+              :aria-checked="formData.enable_ip_restriction"
+              :aria-label="t('keys.ipRestriction')"
               @click="formData.enable_ip_restriction = !formData.enable_ip_restriction"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -687,6 +699,9 @@
             <label class="input-label mb-0">{{ t('keys.quotaLimit') }}</label>
             <button
               type="button"
+              role="switch"
+              :aria-checked="formData.enable_quota"
+              :aria-label="t('keys.quotaLimit')"
               @click="formData.enable_quota = !formData.enable_quota"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -751,6 +766,9 @@
             <label class="input-label mb-0">{{ t('keys.rateLimitSection') }}</label>
             <button
               type="button"
+              role="switch"
+              :aria-checked="formData.enable_rate_limit"
+              :aria-label="t('keys.rateLimitSection')"
               @click="formData.enable_rate_limit = !formData.enable_rate_limit"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -925,6 +943,9 @@
             <label class="input-label mb-0">{{ t('keys.expiration') }}</label>
             <button
               type="button"
+              role="switch"
+              :aria-checked="formData.enable_expiration"
+              :aria-label="t('keys.expiration')"
               @click="formData.enable_expiration = !formData.enable_expiration"
               :class="[
                 'relative inline-flex h-5 w-9 flex-shrink-0 cursor-pointer rounded-full border-2 border-transparent transition-colors duration-200 ease-in-out focus:outline-none',
@@ -1203,12 +1224,14 @@
 <script setup lang="ts">
 	import { ref, reactive, computed, watch, onMounted, onUnmounted, type ComponentPublicInstance } from 'vue'
 	import { useI18n } from 'vue-i18n'
+import { useRoute, useRouter } from 'vue-router'
+import { displayWorkspaceName } from '@/components/studio/preview'
 	import { useAppStore } from '@/stores/app'
 	import { useOnboardingStore } from '@/stores/onboarding'
 	import { useClipboard } from '@/composables/useClipboard'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
 import { keysAPI, authAPI, usageAPI, userGroupsAPI } from '@/api'
 import UserWorkspaceLayout from '@/components/layout/UserWorkspaceLayout.vue'
 import TablePageLayout from '@/components/layout/TablePageLayout.vue'
@@ -1400,6 +1423,19 @@ const filterStatus = ref('')
 const filterGroupId = ref<string | number>('')
 
 const showCreateModal = ref(false)
+const requestedGroup = ref<number | null>(null)
+const route = useRoute()
+const router = useRouter()
+watch(() => route?.query?.create, create => {
+  if (create !== '1') return
+  const group = route.query.group
+  requestedGroup.value = typeof group === 'string' && /^[1-9]\d*$/.test(group) && Number.isSafeInteger(Number(group)) ? Number(group) : null
+  showCreateModal.value = true
+  const query = { ...route.query }
+  delete query.create
+  if (requestedGroup.value !== null) delete query.group
+  void router.replace({ path: route.path, query, hash: route.hash })
+}, { immediate: true })
 const showEditModal = ref(false)
 const showDeleteDialog = ref(false)
 const showResetQuotaDialog = ref(false)
@@ -1495,7 +1531,7 @@ const shouldSubmitEditStatus = (key: ApiKey, status: 'active' | 'inactive') => {
 const groupFilterOptions = computed(() => [
   { value: '', label: t('keys.allGroups') },
   { value: 0, label: t('keys.noGroup') },
-  ...groups.value.map((g) => ({ value: g.id, label: g.name }))
+  ...groups.value.map((g) => ({ value: g.id, label: displayWorkspaceName(g.name) }))
 ])
 
 const statusFilterOptions = computed(() => [
@@ -1526,7 +1562,7 @@ const onStatusFilterChange = (value: string | number | boolean | null) => {
 const groupOptions = computed(() =>
   groups.value.map((group) => ({
     value: group.id,
-    label: group.name,
+    label: displayWorkspaceName(group.name),
     description: group.description,
     rate: group.rate_multiplier,
     userRate: userGroupRates.value[group.id] ?? null,
@@ -1559,7 +1595,19 @@ const selectCreateProvider = (provider: KeyGroupProvider) => {
 
 // Also handles groups arriving after the create dialog has already opened.
 watch([showCreateModal, createProviderOptions], ([isOpen, providers], [wasOpen]) => {
-  if (!isOpen) return
+  if (!isOpen) {
+    requestedGroup.value = null
+    return
+  }
+  if (requestedGroup.value && groups.value.length) {
+    const target = groups.value.find(g => g.id === requestedGroup.value)
+    requestedGroup.value = null
+    if (target) {
+      selectCreateProvider(getKeyGroupProvider(target.platform))
+      formData.value.group_id = target.id
+      return
+    }
+  }
   if (!wasOpen || !providers.some((provider) => provider.value === createProvider.value && provider.count > 0)) {
     selectCreateProvider(providers.find((provider) => provider.count > 0)?.value ?? 'anthropic')
   }

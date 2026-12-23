@@ -5,6 +5,8 @@ export default {
     userId: 'User ID',
     assignedAdminId: 'Support ID',
     unreadCount: '{count} unread',
+    alertTitle: 'New support messages',
+    alertAction: 'View unread tickets',
     createConversation: 'New Ticket',
     empty: 'No tickets',
     emptyDescription: 'No tickets match the current filters',

@@ -33,6 +33,19 @@ async function openGroup() {
 }
 
 describe('group rate multiplier request ownership', () => {
+  it('keeps editing disabled if existing overrides cannot be loaded and allows retrying', async () => {
+    vi.spyOn(console, 'error').mockImplementation(() => {})
+    mocks.getGroupRateMultipliers.mockRejectedValueOnce(new Error('offline')).mockResolvedValueOnce(entries(1))
+    const wrapper = await openGroup()
+    await flushPromises()
+    expect(wrapper.get('[role="alert"]').text()).toContain('admin.groups.failedToLoad')
+    expect(wrapper.findAll('button').some(b => b.text() === 'common.save')).toBe(false)
+    await wrapper.get('[role="alert"] button').trigger('click')
+    await flushPromises()
+    expect(wrapper.get('tbody').text()).toContain('user1@example.com')
+    expect(mocks.batchSetGroupRateMultipliers).not.toHaveBeenCalled()
+  })
+
   it('keeps the reopened group data when an older response finishes last', async () => {
     const old = deferred()
     mocks.getGroupRateMultipliers.mockReturnValueOnce(old.promise).mockResolvedValueOnce(entries(2))

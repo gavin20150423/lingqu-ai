@@ -484,6 +484,7 @@
 </template>
 
 <script setup lang="ts">
+import { isDark as isDarkMode } from '@/composables/useAppearance'
 import { ref, watch, computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -530,11 +531,6 @@ const emit = defineEmits<{
 
 const loading = ref(false)
 const stats = ref<AccountUsageStatsResponse | null>(null)
-
-// Dark mode detection
-const isDarkMode = computed(() => {
-  return document.documentElement.classList.contains('dark')
-})
 
 // Chart colors
 const chartColors = computed(() => ({

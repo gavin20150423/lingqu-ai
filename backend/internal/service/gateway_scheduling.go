@@ -147,9 +147,6 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 		return selection, err
 	}
 
-	if selection, forced, forceErr := s.tryForceSingleAccountGroup(ctx, groupID); forced {
-		return selection, forceErr
-	}
 	ctx = s.withGatewayProfitControlGate(ctx, groupID)
 
 	ctx, platform, hasForcePlatform, err := s.resolvePlatform(ctx, groupID, group, requestedModel)
@@ -171,6 +168,10 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 		return nil, fmt.Errorf("%w supporting model: %s (channel pricing restriction)", ErrNoAvailableAccounts, requestedModel)
 	}
 
+	useMixedSingle := (platform == PlatformAnthropic || platform == PlatformGemini) && !hasForcePlatform
+	if selection, forced, forceErr := s.tryForceSingleAccountGroupForModel(ctx, groupID, requestedModel, platform, useMixedSingle); forced {
+		return selection, forceErr
+	}
 	var stickyAccountID int64
 	var stickySource string
 	if prefetch := prefetchedStickyAccountIDFromContext(ctx, groupID); prefetch > 0 {
@@ -216,7 +217,16 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 			if err != nil {
 				return nil, err
 			}
-
+			if account == nil {
+				return nil, ErrNoAvailableAccounts
+			}
+			if !s.gatewayAccountVisible(ctx, account, groupID) {
+				if _, tried := localExcluded[account.ID]; tried {
+					return nil, ErrNoAvailableAccounts
+				}
+				localExcluded[account.ID] = struct{}{}
+				continue
+			}
 			result, err := s.tryAcquireAccountSlot(ctx, account.ID, account.Concurrency)
 			if err == nil && result.Acquired {
 				// 获取槽位后检查会话限制（使用 sessionHash 作为会话标识符）
@@ -263,6 +273,11 @@ func (s *GatewayService) SelectAccountWithLoadAwareness(ctx context.Context, gro
 	accounts, useMixed, err := s.listSchedulableAccounts(ctx, groupID, platform, hasForcePlatform)
 	if err != nil {
 		return nil, err
+	}
+	for i := range accounts {
+		if !s.gatewayAccountVisible(ctx, &accounts[i], groupID) {
+			excludedIDs[accounts[i].ID] = struct{}{}
+		}
 	}
 	ctx = s.withWindowCostPrefetch(ctx, accounts)
 	ctx = s.withRPMPrefetch(ctx, accounts)
@@ -1011,7 +1026,15 @@ func (s *GatewayService) checkClaudeCodeRestriction(ctx context.Context, groupID
 	return group, resolvedID, nil
 }
 
-func (s *GatewayService) tryForceSingleAccountGroup(ctx context.Context, groupID *int64) (*AccountSelectionResult, bool, error) {
+func (s *GatewayService) gatewayAccountVisible(ctx context.Context, account *Account, groupID *int64) bool {
+	if !IsAccountVisibleToRequestUser(ctx, account) || !pilotAccountClientAllowed(ctx, s.cfg, groupID, account) {
+		return false
+	}
+	group := s.groupFromContext(ctx, derefGroupID(groupID))
+	return group == nil || !group.RequirePrivacySet || account.IsPrivacySet()
+}
+
+func (s *GatewayService) tryForceSingleAccountGroupForModel(ctx context.Context, groupID *int64, model, platform string, mixed bool) (*AccountSelectionResult, bool, error) {
 	if groupID == nil || *groupID <= 0 || s.groupRepo == nil || s.accountRepo == nil {
 		return nil, false, nil
 	}
@@ -1043,11 +1066,12 @@ func (s *GatewayService) tryForceSingleAccountGroup(ctx context.Context, groupID
 	// 这条路径过去只认"分组恰好绑了一个账号"，直接把它推去调度，导致
 	// status=disabled / schedulable=f 的账号仍能被选中并真实发流量。
 	//
-	// 这里只校验"人明确说过别用这个账号"的两项（状态 + 手动开关），刻意不套
-	// isAccountSchedulableForSelection：那个口径还包含限流/过载/冷却等瞬态窗口，
-	// 而这条路径本来就要靠等待计划兜住瞬态不可用——一并拦掉会改变既有行为。
-	// 禁用时不返回 forced，交回正常调度，由它给出"无可用账号"或改选别的账号。
-	if !account.IsActive() || !account.Schedulable {
+	// 单账号仍可容忍短期冷却，不放宽额度、用户权限、隐私及渠道限制。
+	if !account.IsSchedulableIgnoringCooldowns() || !s.gatewayAccountVisible(ctx, account, groupID) ||
+		(platform != "" && !s.gatewaySchedulingPlatformMatchesAccount(ctx, account, platform, mixed)) ||
+		!s.gatewaySchedulingModelSupported(ctx, account, model) ||
+		s.isStickyAccountUpstreamRestricted(ctx, groupID, account, model) ||
+		!s.isGatewayAccountProfitEligible(ctx, account) {
 		slog.Info("single_account_group_skip_disabled_account",
 			"group_id", *groupID,
 			"account_id", account.ID,
@@ -1854,6 +1878,9 @@ func (s *GatewayService) isAccountBlockedBySchedulingThreshold(ctx context.Conte
 
 func (s *GatewayService) newSelectionResult(ctx context.Context, groupID *int64, account *Account, acquired bool, release func(), waitPlan *AccountWaitPlan) (*AccountSelectionResult, error) {
 	hydrated, err := s.schedulerSnapshot.hydrateSelectedAccount(ctx, groupID, account)
+	if err == nil && (!s.gatewayAccountVisible(ctx, hydrated, groupID) || !hydrated.IsSchedulableIgnoringCooldowns()) {
+		err = ErrNoAvailableAccounts
+	}
 	if err != nil {
 		// release 只在成功结果里返回给调用方；hydrate 失败时这里不释放的话，
 		// 已从 Redis 占用的槽位会一直泄漏到 TTL 到期。
@@ -2181,6 +2208,21 @@ func shuffleWithinPriority(accounts []*Account) {
 	}
 }
 
+// The legacy mixed and single-platform sticky paths must use the same
+// admission checks before and after a model-routing match.
+func (s *GatewayService) legacyStickyAccountEligible(ctx context.Context, groupID *int64, account *Account, model, platform string, mixed bool) bool {
+	return s.gatewayAccountVisible(ctx, account, groupID) &&
+		s.isGatewayAccountProfitEligible(ctx, account) &&
+		s.isAccountInGroup(account, groupID) &&
+		s.gatewaySchedulingPlatformMatchesAccount(ctx, account, platform, mixed) &&
+		s.gatewaySchedulingModelSupported(ctx, account, model) &&
+		s.isAccountSchedulableForModelSelection(ctx, account, model) &&
+		s.isAccountSchedulableForQuota(account) &&
+		s.isAccountSchedulableForWindowCost(ctx, account, true) &&
+		s.isAccountSchedulableForRPM(ctx, account, true) &&
+		!s.isStickyAccountUpstreamRestricted(ctx, groupID, account, model)
+}
+
 // selectAccountForModelWithPlatform 选择单平台账户（完全隔离）
 func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, groupID *int64, sessionHash string, requestedModel string, excludedIDs map[int64]struct{}, platform string) (*Account, error) {
 	preferOAuth := platform == PlatformGemini
@@ -2215,7 +2257,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 						if clearSticky {
 							_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 						}
-						if !clearSticky && s.isGatewayAccountProfitEligible(ctx, account) && s.isAccountInGroup(account, groupID) && s.gatewaySchedulingPlatformMatchesAccount(ctx, account, platform, false) && (requestedModel == "" || s.gatewaySchedulingModelSupported(ctx, account, requestedModel)) && s.isAccountSchedulableForModelSelection(ctx, account, requestedModel) && s.isAccountSchedulableForQuota(account) && s.isAccountSchedulableForWindowCost(ctx, account, true) && s.isAccountSchedulableForRPM(ctx, account, true) && !s.isStickyAccountUpstreamRestricted(ctx, groupID, account, requestedModel) {
+						if !clearSticky && s.legacyStickyAccountEligible(ctx, groupID, account, requestedModel, platform, false) {
 							if s.debugModelRoutingEnabled() {
 								logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] legacy routed sticky hit: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), accountID)
 							}
@@ -2263,7 +2305,8 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 			if !s.isAccountSchedulableForSelection(acc) {
 				continue
 			}
-			if !s.isGatewayAccountProfitEligible(ctx, acc) {
+			if !s.gatewayAccountVisible(ctx, acc, groupID) || !s.isGatewayAccountProfitEligible(ctx, acc) ||
+				s.isStickyAccountUpstreamRestricted(ctx, groupID, acc, requestedModel) {
 				continue
 			}
 			// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
@@ -2337,7 +2380,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 					if clearSticky {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 					}
-					if !clearSticky && s.isGatewayAccountProfitEligible(ctx, account) && s.isAccountInGroup(account, groupID) && s.gatewaySchedulingPlatformMatchesAccount(ctx, account, platform, false) && (requestedModel == "" || s.gatewaySchedulingModelSupported(ctx, account, requestedModel)) && s.isAccountSchedulableForModelSelection(ctx, account, requestedModel) && s.isAccountSchedulableForQuota(account) && s.isAccountSchedulableForWindowCost(ctx, account, true) && s.isAccountSchedulableForRPM(ctx, account, true) {
+					if !clearSticky && s.legacyStickyAccountEligible(ctx, groupID, account, requestedModel, platform, false) {
 						return account, nil
 					}
 				}
@@ -2363,8 +2406,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 	ctx = s.withRPMPrefetch(ctx, accounts)
 
 	// 3. 按优先级+最久未用选择（考虑模型支持）
-	// needsUpstreamCheck 仅在主选择循环中使用；粘性会话命中时跳过此检查，
-	// 因为粘性会话优先保持连接一致性，且 upstream 计费基准极少使用。
+	// 与粘性会话一致，按映射后的上游模型检查渠道限制。
 	needsUpstreamCheck := s.needsUpstreamChannelRestrictionCheck(ctx, groupID)
 	var selected *Account
 	for i := range accounts {
@@ -2377,7 +2419,7 @@ func (s *GatewayService) selectAccountForModelWithPlatform(ctx context.Context, 
 		if !s.isAccountSchedulableForSelection(acc) {
 			continue
 		}
-		if !s.isGatewayAccountProfitEligible(ctx, acc) {
+		if !s.gatewayAccountVisible(ctx, acc, groupID) || !s.isGatewayAccountProfitEligible(ctx, acc) {
 			continue
 		}
 		// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
@@ -2479,13 +2521,11 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 						if clearSticky {
 							_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 						}
-						if !clearSticky && s.isGatewayAccountProfitEligible(ctx, account) && s.isAccountInGroup(account, groupID) && (requestedModel == "" || s.isModelSupportedByAccountWithContext(ctx, account, requestedModel)) && s.isAccountSchedulableForModelSelection(ctx, account, requestedModel) && s.isAccountSchedulableForQuota(account) && s.isAccountSchedulableForWindowCost(ctx, account, true) && s.isAccountSchedulableForRPM(ctx, account, true) {
-							if account.Platform == nativePlatform || (account.Platform == PlatformAntigravity && account.IsMixedSchedulingEnabled()) {
-								if s.debugModelRoutingEnabled() {
-									logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] legacy mixed routed sticky hit: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), accountID)
-								}
-								return account, nil
+						if !clearSticky && s.legacyStickyAccountEligible(ctx, groupID, account, requestedModel, nativePlatform, true) {
+							if s.debugModelRoutingEnabled() {
+								logger.LegacyPrintf("service.gateway", "[ModelRoutingDebug] legacy mixed routed sticky hit: group_id=%v model=%s session=%s account=%d", derefGroupID(groupID), requestedModel, shortSessionHash(sessionHash), accountID)
 							}
+							return account, nil
 						}
 					}
 				}
@@ -2525,7 +2565,8 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 			if !s.isAccountSchedulableForSelection(acc) {
 				continue
 			}
-			if !s.isGatewayAccountProfitEligible(ctx, acc) {
+			if !s.gatewayAccountVisible(ctx, acc, groupID) || !s.isGatewayAccountProfitEligible(ctx, acc) ||
+				s.isStickyAccountUpstreamRestricted(ctx, groupID, acc, requestedModel) {
 				continue
 			}
 			// require_privacy_set: 跳过 privacy 未设置的账号并标记异常
@@ -2603,10 +2644,8 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 					if clearSticky {
 						_ = s.cache.DeleteSessionAccountID(ctx, derefGroupID(groupID), sessionHash)
 					}
-					if !clearSticky && s.isGatewayAccountProfitEligible(ctx, account) && s.isAccountInGroup(account, groupID) && (requestedModel == "" || s.isModelSupportedByAccountWithContext(ctx, account, requestedModel)) && s.isAccountSchedulableForModelSelection(ctx, account, requestedModel) && s.isAccountSchedulableForQuota(account) && s.isAccountSchedulableForWindowCost(ctx, account, true) && s.isAccountSchedulableForRPM(ctx, account, true) && !s.isStickyAccountUpstreamRestricted(ctx, groupID, account, requestedModel) {
-						if account.Platform == nativePlatform || (account.Platform == PlatformAntigravity && account.IsMixedSchedulingEnabled()) {
-							return account, nil
-						}
+					if !clearSticky && s.legacyStickyAccountEligible(ctx, groupID, account, requestedModel, nativePlatform, true) {
+						return account, nil
 					}
 				}
 			}
@@ -2627,7 +2666,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 	ctx = s.withRPMPrefetch(ctx, accounts)
 
 	// 3. 按优先级+最久未用选择（考虑模型支持和混合调度）
-	// needsUpstreamCheck 仅在主选择循环中使用；粘性会话命中时跳过此检查。
+	// 与粘性会话一致，按映射后的上游模型检查渠道限制。
 	needsUpstreamCheck := s.needsUpstreamChannelRestrictionCheck(ctx, groupID)
 	var selected *Account
 	for i := range accounts {
@@ -2640,7 +2679,7 @@ func (s *GatewayService) selectAccountWithMixedScheduling(ctx context.Context, g
 		if !s.isAccountSchedulableForSelection(acc) {
 			continue
 		}
-		if !s.isGatewayAccountProfitEligible(ctx, acc) {
+		if !s.gatewayAccountVisible(ctx, acc, groupID) || !s.isGatewayAccountProfitEligible(ctx, acc) {
 			continue
 		}
 		// require_privacy_set: 跳过 privacy 未设置的账号并标记异常

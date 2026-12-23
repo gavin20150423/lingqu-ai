@@ -2,9 +2,7 @@ import { beforeEach, describe, expect, it, vi } from "vitest";
 import { defineComponent, h } from "vue";
 import { flushPromises, mount } from "@vue/test-utils";
 
-import enCommon from "@/i18n/locales/en/common";
 import enSettings from "@/i18n/locales/en/admin/settings";
-import zhCommon from "@/i18n/locales/zh/common";
 import zhSettings from "@/i18n/locales/zh/admin/settings";
 import SettingsView from "../SettingsView.vue";
 
@@ -718,6 +716,30 @@ describe("admin SettingsView payment visible method controls", () => {
     });
     fetchPublicSettings.mockResolvedValue(undefined);
     adminSettingsFetch.mockResolvedValue(undefined);
+  });
+
+  it("preserves legacy user menu settings and saves new workspace entries and their order", async () => {
+    const visibility = { "account-share": false, images: false, videos: false };
+    getSettings.mockResolvedValue({
+      ...baseSettingsResponse,
+      user_menu_config: { visibility, order: ["videos", "chat", "subscription-plans", "purchase"] },
+    });
+    const wrapper = mountView();
+    await flushPromises();
+    const row = (id: string) => wrapper.get(`[data-menu-id="${id}"]`);
+    expect(wrapper.find('[data-menu-id="account-share"]').exists()).toBe(false);
+    const library = row("media-library").get<HTMLInputElement>("input");
+    expect(library.element.checked).toBe(false);
+    await library.setValue(true);
+    await row("affiliate").get("input").setValue(false);
+    await row("media-library").get("button").trigger("click");
+    await wrapper.find("form").trigger("submit.prevent");
+    await flushPromises();
+    const saved = updateSettings.mock.calls.at(-1)?.[0].user_menu_config;
+    expect(saved.visibility).toEqual({ ...visibility, "media-library": true, affiliate: false });
+    expect(saved.order.slice(0, 5)).toEqual(["media-library", "videos", "chat", "subscription-plans", "purchase"]);
+    expect(fetchPublicSettings).toHaveBeenCalledWith(true);
+    wrapper.unmount();
   });
 
   it("loads and saves the open button visibility for each custom menu", async () => {

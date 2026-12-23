@@ -116,6 +116,7 @@ type BillingCacheService struct {
 	userPlatformQuotaRepo UserPlatformQuotaRepository
 
 	cacheWriteChan     chan cacheWriteTask
+	pendingWrites      atomic.Int64
 	cacheWriteWg       sync.WaitGroup
 	cacheWriteStopOnce sync.Once
 	cacheWriteMu       sync.RWMutex
@@ -189,6 +190,14 @@ func (s *BillingCacheService) startCacheWriteWorkers() {
 	}
 }
 
+// PendingWrites includes writes already taken off the channel by workers.
+func (s *BillingCacheService) PendingWrites() int64 {
+	if s == nil {
+		return 0
+	}
+	return s.pendingWrites.Load()
+}
+
 // enqueueCacheWrite 尝试将任务入队，队列满时返回 false（并记录告警）。
 func (s *BillingCacheService) enqueueCacheWrite(task cacheWriteTask) (enqueued bool) {
 	if s.stopped.Load() {
@@ -204,10 +213,12 @@ func (s *BillingCacheService) enqueueCacheWrite(task cacheWriteTask) (enqueued b
 		return false
 	}
 
+	s.pendingWrites.Add(1)
 	select {
 	case s.cacheWriteChan <- task:
 		return true
 	default:
+		s.pendingWrites.Add(-1)
 		// 队列满时不阻塞主流程，交由调用方决定是否同步回退。
 		s.logCacheWriteDrop(task, "full")
 		return false
@@ -243,6 +254,7 @@ func (s *BillingCacheService) cacheWriteWorker(ch <-chan cacheWriteTask) {
 			}
 		}
 		cancel()
+		s.pendingWrites.Add(-1)
 	}
 }
 
@@ -658,7 +670,9 @@ func (s *BillingCacheService) evaluateRateLimits(ctx context.Context, apiKey *AP
 	// Trigger async DB reset if any window expired
 	if needsReset {
 		keyID := apiKey.ID
+		s.pendingWrites.Add(1)
 		go func() {
+			defer s.pendingWrites.Add(-1)
 			resetCtx, cancel := context.WithTimeout(context.Background(), cacheWriteTimeout)
 			defer cancel()
 			if s.apiKeyRateLimitLoader != nil {

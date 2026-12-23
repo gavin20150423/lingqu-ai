@@ -2,7 +2,7 @@
   <section ref="panel" class="cinema" :inert="!active" :aria-hidden="!active" :aria-label="en ? 'Showreel' : '作品展映'"
            :class="{ ready, dragging: !!gesture }" @pointerdown="start" @pointermove="move" @pointerup="end" @pointercancel="end">
     <div class="backdrop" aria-hidden="true">
-      <img v-for="(work, i) in works" :key="work.id" alt="" :src="artwork(i)" :class="{ lit: i === index }"/>
+      <PublicImage v-for="(work, i) in works" :key="work.id" alt="" :src="artwork(i)" :class="{ lit: i === index }"/>
     </div>
     <div class="strip">
       <canvas ref="canvas" aria-hidden="true" @webglcontextlost.prevent="ready = false" @webglcontextrestored="setup" />
@@ -10,7 +10,7 @@
               :class="{ current: index === i }" :inert="Math.abs(i - index) > 1"
               :aria-label="work.title[lang]" :aria-current="i === index ? 'true' : undefined"
               :style="frameStyle(i)" @click="pick(i, $event)">
-        <img :src="artwork(i)" alt="" draggable="false" />
+        <PublicImage :src="artwork(i)" alt="" draggable="false" @load="loadFrame(i, $event)" />
       </button>
     </div>
 
@@ -35,6 +35,7 @@
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref, shallowRef, watch } from 'vue'
 import { createReel } from './reel'
+import PublicImage from '@/components/common/PublicImage.vue'
 import { works, artwork } from './works'
 
 const props = defineProps<{ active: boolean, running: boolean, reduced: boolean, index: number, en: boolean }>()
@@ -78,10 +79,16 @@ function measure() {
   renderer?.resize(width, height, cardWidth)
   draw()
 }
+function loadFrame(i: number, event: Event) {
+  renderer?.texture(i, event.target as HTMLImageElement)
+}
 function setup() {
   if (!canvas.value || typeof WebGL2RenderingContext === 'undefined') return
   renderer?.dispose()
   renderer = createReel(canvas.value, draw)
+  panel.value?.querySelectorAll<HTMLImageElement>('.frame img').forEach((img, i) => {
+    if (img.complete && img.naturalWidth) renderer?.texture(i, img)
+  })
   measure()
 }
 function animate(now: number) {

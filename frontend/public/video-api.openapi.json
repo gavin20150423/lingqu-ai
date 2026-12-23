@@ -1,0 +1,868 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "灵渠视频生成 API",
+    "version": "1.3.0",
+    "description": "使用视频分组 API Key。先查询可用能力。一个任务中的所有上传和后续操作必须使用同一把密钥。新建、查询和下载依次使用 /v1/videos/generations、status_url 和 content_url。"
+  },
+  "servers": [
+    {
+      "url": "/"
+    }
+  ],
+  "security": [
+    {
+      "bearerAuth": []
+    }
+  ],
+  "paths": {
+    "/v1/models": {
+      "get": {
+        "operationId": "listVideoModels",
+        "summary": "查询该密钥可用的公开模型、计价和能力",
+        "responses": {
+          "200": {
+            "description": "可用模型",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "object": {
+                      "const": "list"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/VideoModel"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/uploads": {
+      "post": {
+        "operationId": "uploadVideoAsset",
+        "summary": "上传素材（仅 supports_uploads 为 true 时可用）",
+        "description": "建议指定模型，并使用 bind_media_id 将后续素材绑定到第一份素材。未开放上传时直接使用公开 HTTPS 链接创建任务。",
+        "parameters": [
+          {
+            "name": "model",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "bind_media_id",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "file"
+                ],
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  },
+                  "type": {
+                    "enum": [
+                      "images",
+                      "videos",
+                      "audios"
+                    ]
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "临时素材",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Upload"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/uploads/{media_id}/content": {
+      "get": {
+        "operationId": "getVideoAsset",
+        "summary": "读取素材",
+        "parameters": [
+          {
+            "name": "media_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "二进制媒体流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "二进制媒体流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/generations": {
+      "post": {
+        "operationId": "createVideo",
+        "summary": "异步提交视频生成任务",
+        "description": "一个新任务使用一个新的幂等键。网络中断时重试同一请求请保留原键与原参数。收到 202 后轮询 status_url。",
+        "parameters": [
+          {
+            "name": "Idempotency-Key",
+            "in": "header",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "pattern": "^[ -~]{1,128}$"
+            }
+          },
+          {
+            "name": "Prefer",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "enum": [
+                "respond-async"
+              ]
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Generation"
+              }
+            }
+          }
+        },
+        "responses": {
+          "202": {
+            "description": "任务已受理",
+            "headers": {
+              "Location": {
+                "description": "查询任务的相对路径",
+                "schema": { "type": "string" }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Created"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "同一幂等键对应不同请求，或新任务费用超过 max_amount。遇到 VIDEO_PRICE_CHANGED 请重新查询报价并确认。"
+          },
+          "503": {
+            "description": "VIDEO_PRICING_UNAVAILABLE 表示当前规格暂无报价，请刷新模型或调整规格。VIDEO_REQUEST_IN_PROGRESS 表示任务仍在创建中，请稍后使用原请求和幂等键重试。"
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/jobs": {
+      "get": {
+        "operationId": "listVideoJobs",
+        "summary": "查看近期任务",
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务列表",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "data"
+                  ],
+                  "properties": {
+                    "object": {
+                      "const": "list"
+                    },
+                    "data": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/jobs/{job_id}": {
+      "get": {
+        "operationId": "getVideoJob",
+        "summary": "查询任务进度与结算结果",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "任务详情",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "cancelVideoJob",
+        "summary": "请求取消可撤销任务，以查询结果为准",
+        "description": "仅对支持撤销且处于 pending 或 running 状态的任务可用。",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "最新状态",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "VIDEO_JOB_NOT_CANCELABLE，当前任务无法撤销"
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    },
+    "/v1/videos/jobs/{job_id}/content": {
+      "get": {
+        "operationId": "getVideoContent",
+        "summary": "读取已完成的视频",
+        "description": "临时成片请在生成完成后 24 小时内下载或保存到素材库。已归档的成片和素材库副本不受此限制。",
+        "parameters": [
+          {
+            "name": "job_id",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "Range",
+            "in": "header",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "二进制媒体流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "206": {
+            "description": "二进制媒体流",
+            "content": {
+              "application/octet-stream": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "default": {
+            "description": "请求失败。检查密钥权限、参数、可用模型或额度。重试相同请求时复用幂等键。"
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "bearerAuth": {
+        "type": "http",
+        "scheme": "bearer"
+      }
+    },
+    "schemas": {
+      "VideoModel": {
+        "type": "object",
+        "required": [
+          "id"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "resolutions": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "durations": {
+            "type": "array",
+            "items": {
+              "type": "integer",
+              "minimum": 1
+            }
+          },
+          "aspect_ratios": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default_resolution": {
+            "type": "string"
+          },
+          "default_duration": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "default_aspect_ratio": {
+            "type": "string"
+          },
+          "generation_modes": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "qualities": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "default_quality": {
+            "type": "string"
+          },
+          "reference_video_multiplier": {
+            "type": "number",
+            "description": "兼容旧客户端的模型级倍率。新客户端使用所选分辨率对应的 reference_video_multiplier。",
+            "minimum": 1,
+            "default": 1
+          },
+          "supports_uploads": {
+            "type": "boolean"
+          },
+          "supports_start_frame": {
+            "type": "boolean"
+          },
+          "requires_start_frame": {
+            "type": "boolean"
+          },
+          "supports_end_frame": {
+            "type": "boolean"
+          },
+          "supports_guidances": {
+            "type": "boolean"
+          },
+          "supports_audio": {
+            "type": "boolean"
+          },
+          "supports_watermark": {
+            "type": "boolean"
+          },
+          "max_references": {
+            "type": "object",
+            "properties": {
+              "image": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "video": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "audio": {
+                "type": "integer",
+                "minimum": 0
+              }
+            }
+          },
+          "price_offers": {
+            "type": "array",
+            "description": "按分辨率、时长、画幅、首尾帧和素材限制筛选。相同公开模型和分辨率使用统一单价、计费单位及参考视频倍率。多条记录同时匹配只计费一次。未定价规格不可用。",
+            "items": {
+              "allOf": [
+                { "$ref": "#/components/schemas/VideoModel/properties/pricing_variants/items" },
+                {
+                  "type": "object",
+                  "properties": {
+                    "durations": { "$ref": "#/components/schemas/VideoModel/properties/durations" },
+                    "aspect_ratios": { "$ref": "#/components/schemas/VideoModel/properties/aspect_ratios" },
+                    "supports_guidances": { "type": "boolean" },
+                    "supports_start_frame": { "type": "boolean" },
+                    "requires_start_frame": { "type": "boolean" },
+                    "supports_end_frame": { "type": "boolean" },
+                    "max_references": { "$ref": "#/components/schemas/VideoModel/properties/max_references" }
+                  }
+                }
+              ]
+            }
+          },
+          "pricing_variants": {
+            "description": "按分辨率汇总的统一售价。检查时长、画幅和素材组合时请使用 price_offers。",
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "resolution": {
+                  "type": "string"
+                },
+                "billing_unit": {
+                  "type": "string",
+                  "enum": ["per_second", "per_request"],
+                  "description": "per_second 按生成时长乘以单价，per_request 按单价收取一次。"
+                },
+                "unit_price": {
+                  "type": "string",
+                  "description": "十进制美元单价，0 表示免费。"
+                },
+                "audio_unit_price": {
+                  "type": "string",
+                  "description": "兼容字段，统一定价时为 0。"
+                },
+                "reference_video_multiplier": {
+                  "type": "number",
+                  "minimum": 1,
+                  "description": "仅在传入参考视频时，将按秒或按次计算的订单金额乘以此倍率一次。"
+                },
+                "currency": {
+                  "type": "string",
+                  "const": "USD"
+                }
+              }
+            }
+          }
+        }
+      },
+      "Upload": {
+        "type": "object",
+        "required": [
+          "media_id",
+          "url"
+        ],
+        "properties": {
+          "media_id": {
+            "type": "string"
+          },
+          "url": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Generation": {
+        "type": "object",
+        "additionalProperties": false,
+        "description": "请使用当前模型公开的参数范围。仅提交支持的选项，首尾帧和参考素材使用可公开访问的 HTTP(S) 链接或上传响应中的 url。",
+        "required": [
+          "model",
+          "prompt"
+        ],
+        "properties": {
+          "model": {
+            "type": "string",
+            "description": "当前 Key 在 GET /v1/models 中可见的模型 ID"
+          },
+          "prompt": {
+            "type": "string",
+            "minLength": 1
+          },
+          "max_amount": {
+            "type": "number",
+            "minimum": 0,
+            "description": "新任务的订单总价上限，单位为美元，允许为零。按十进制计算，最后将订单总价四舍五入至小数点后 8 位。超出上限时不冻结资金，返回 409 VIDEO_PRICE_CHANGED。已有幂等任务沿用原预留金额。"
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "audio": {
+            "type": "boolean",
+            "description": "仅支持生成音轨的模型可以开启，参考音频通过 guidances 单独提交。",
+            "default": false
+          },
+          "quality": {
+            "type": "string",
+            "description": "仅限明确提供 qualities 的模型。"
+          },
+          "generation_mode": {
+            "type": "string",
+            "description": "仅限明确提供 generation_modes 的模型。"
+          },
+          "watermark": {
+            "type": "boolean",
+            "description": "仅限 supports_watermark 为 true 的模型。"
+          },
+          "prompt_enhance": {
+            "description": "兼容字段，当前接入请省略。",
+            "enum": [
+              "AUTO",
+              "ON",
+              "OFF"
+            ]
+          },
+          "start_frame_url": {
+            "type": "string"
+          },
+          "end_frame_url": {
+            "type": "string"
+          },
+          "guidances": {
+            "type": "object",
+            "properties": {
+              "image_reference": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "image"
+                  ],
+                  "properties": {
+                    "image": {
+                      "type": "object",
+                      "required": [
+                        "url",
+                        "type"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "UPLOADED"
+                        }
+                      }
+                    },
+                    "strength": {
+                      "enum": [
+                        "LOW",
+                        "MID",
+                        "HIGH"
+                      ]
+                    },
+                    "order": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "description": "由系统依数组下标从零排序，建议省略。"
+                    }
+                  }
+                }
+              },
+              "video_reference_base": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "video"
+                  ],
+                  "properties": {
+                    "video": {
+                      "type": "object",
+                      "required": [
+                        "url",
+                        "type"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "UPLOADED"
+                        }
+                      }
+                    }
+                  }
+                }
+              },
+              "audio_reference": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "audio"
+                  ],
+                  "properties": {
+                    "audio": {
+                      "type": "object",
+                      "required": [
+                        "url",
+                        "type"
+                      ],
+                      "properties": {
+                        "url": {
+                          "type": "string"
+                        },
+                        "type": {
+                          "const": "UPLOADED"
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            },
+            "description": "参考图片和首尾帧不能同时传入。限额以模型能力为准。"
+          }
+        }
+      },
+      "Created": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "status_url"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "settling",
+              "completed",
+              "failed",
+              "canceled"
+            ]
+          },
+          "status_url": {
+            "type": "string"
+          }
+        }
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "job_id",
+          "status",
+          "model"
+        ],
+        "properties": {
+          "job_id": {
+            "type": "string"
+          },
+          "status": {
+            "enum": [
+              "pending",
+              "running",
+              "settling",
+              "completed",
+              "failed",
+              "canceled"
+            ]
+          },
+          "status_url": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string"
+          },
+          "resolution": {
+            "type": "string"
+          },
+          "duration": {
+            "type": "integer",
+            "minimum": 1
+          },
+          "aspect_ratio": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "string"
+          },
+          "currency": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "settlement_status": {
+            "type": "string"
+          },
+          "content_url": {
+            "type": "string"
+          },
+          "error": {
+            "type": "object",
+            "properties": {
+              "code": {
+                "type": "string"
+              },
+              "message": {
+                "type": "string"
+              },
+              "stage": {
+                "type": "string"
+              },
+              "request_id": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "failed_at": {
+                "type": "string",
+                "format": "date-time"
+              },
+              "upstream_code": {
+                "type": "string",
+                "description": "可公开的错误编号，仅部分任务返回。"
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}

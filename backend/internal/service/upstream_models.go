@@ -804,7 +804,6 @@ func (s *AccountTestService) fetchUpstreamModelListRequest(ctx context.Context, 
 	if account == nil {
 		return nil, nil, nil, newUpstreamModelSyncConfigError("Account is required", nil)
 	}
-
 	if account.Platform == PlatformAntigravity && account.Type != AccountTypeAPIKey {
 		models, body, err := s.fetchAntigravityOAuthUpstreamModels(ctx, account)
 		return models, body, nil, err
@@ -1014,6 +1013,9 @@ func (s *AccountTestService) buildUpstreamModelsRequest(ctx context.Context, acc
 }
 
 func (s *AccountTestService) buildXiaoVideoUpstreamModelsRequest(ctx context.Context, account *Account) (*http.Request, error) {
+	if !account.acceptsNewVideoJobs() {
+		return nil, newUpstreamModelSyncUnsupportedError("Unsupported video protocol", nil)
+	}
 	if account.Type != AccountTypeAPIKey {
 		return nil, newUpstreamModelSyncUnsupportedError(
 			fmt.Sprintf("Unsupported XiaoAPI account type for upstream model sync: %s", account.Type), nil,

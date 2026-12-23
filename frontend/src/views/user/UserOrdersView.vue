@@ -8,7 +8,7 @@
           <p>充值、订阅、退款状态都在这里。</p>
         </div>
         <div class="lingqu-console-actions">
-          <button type="button" class="lingqu-console-button" @click="fetchOrders" :disabled="loading">
+          <button type="button" class="lingqu-console-button" :title="t('common.refresh')" @click="fetchOrders" :disabled="loading">
             <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />
             {{ t('common.refresh') }}
           </button>

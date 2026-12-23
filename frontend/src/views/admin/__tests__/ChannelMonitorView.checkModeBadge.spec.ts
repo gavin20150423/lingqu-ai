@@ -1,4 +1,5 @@
 import { defineComponent } from 'vue'
+import { createMemoryHistory, createRouter, type Router } from 'vue-router'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
@@ -94,9 +95,10 @@ function makeMonitor(overrides: Partial<ChannelMonitor> = {}): ChannelMonitor {
   }
 }
 
-function mountView() {
+function mountView(router?: Router) {
   return mount(ChannelMonitorView, {
     global: {
+      plugins: router ? [router] : [],
       stubs: {
         AppLayout: AppLayoutStub,
         TablePageLayout: TablePageLayoutStub,
@@ -120,6 +122,19 @@ describe('ChannelMonitorView check-mode badge', () => {
   beforeEach(() => {
     localStorage.clear()
     listMonitors.mockReset()
+  })
+
+  it('explains the V2 requirement when a task link opens quality in V1', async () => {
+    const router = createRouter({
+      history: createMemoryHistory(),
+      routes: [{ path: '/admin/channels/monitor', component: ChannelMonitorView }]
+    })
+    await router.push('/admin/channels/monitor?tab=quality')
+    const wrapper = mountView(router)
+    await flushPromises()
+    expect(wrapper.get('[role=status]').text()).toContain('V2')
+    expect(listMonitors).not.toHaveBeenCalled()
+    wrapper.unmount()
   })
 
   it.each([

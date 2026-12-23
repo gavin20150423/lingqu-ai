@@ -103,7 +103,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 
 	setOpsRequestContext(c, reqModel, reqStream)
 	setOpsEndpointContext(c, "", int16(service.RequestTypeFromLegacy(reqStream, false)))
-	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricing(c.Request.Context())
+	pricingCtx, pricingAt := service.WithGatewayTokenRequestPricingAt(c.Request.Context(), requestStart)
 	c.Request = c.Request.WithContext(pricingCtx)
 
 	// 解析渠道级模型映射
@@ -214,6 +214,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 	schedAPIKey := apiKey
 	schedChannelMapping := channelMapping
 	schedReqModel := reqModel
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 
 	for {
 		if failoverClientGone(c) {
@@ -228,6 +230,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				selectCtx = maskedCtx
 			}
 		}
+		pilot.release(c.Request.Context())
 		selection, err := h.gatewayService.SelectAccountWithLoadAwareness(selectCtx, schedAPIKey.GroupID, selectionSessionHash, schedReqModel, fs.FailedAccountIDs, "", int64(0))
 		if err != nil {
 			if failoverClientGone(c) {
@@ -273,6 +276,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				return
 			}
 		}
+		pilot.begin(c.Request.Context(), selection)
 		account := selection.Account
 		if rejectSelectedAccountIfModerated(c, account.ID, selectionReleaseFunc(selection), h.openAISecurityAuditError) {
 			return
@@ -491,6 +495,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 				quotaPlatform = service.QuotaPlatform(attemptPolicy.AttemptCtx, apiKey)
 			}
 			h.submitDelegatedOpenAIUsage(c, delegatedOpenAIUsage{
+				Pilot:              pilot.takeSuccess(),
+				PilotSessionKey:    selectionSessionHash,
 				Result:             delegatedResult,
 				APIKey:             apiKey,
 				Account:            account,
@@ -521,7 +527,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 			sessionID := service.ExtractClientSessionID(c)
 			stampForwardRequestedReasoningEffort(result, service.RequestedReasoningEffortFromContext(c.Request.Context()))
 			channelUsageFields := clientRequestedUsageFields(c, billingChannelMapping, reqModel, result.UpstreamModel)
-			h.submitUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
+			outcome := pilot.takeSuccess()
+			h.submitUsageRecordTask(outcome.usageContext(c.Request.Context(), h.gatewayService, account), func(ctx context.Context) {
 				if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
 					Result:             result,
 					QuotaPlatform:      quotaPlatform,
@@ -535,7 +542,8 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 					UserAgent:          userAgent,
 					IPAddress:          clientIP,
 					RequestPayloadHash: requestPayloadHash,
-					SubPilotLeaseID:    selection.SubPilotLeaseID,
+					SubPilotLeaseID:    outcome.leaseID,
+					SubPilotRequestID:  outcome.requestID,
 					SubPilotSessionKey: selectionSessionHash,
 					APIKeyService:      h.apiKeyService,
 					SessionID:          sessionID,
@@ -552,7 +560,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 		if err != nil {
 			var failoverErr *service.UpstreamFailoverError
 			if errors.As(err, &failoverErr) {
-				h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, selectionSessionHash, reqStream, failoverErr, err)
+				pilot.fail(c, apiKey, reqModel, selectionSessionHash, reqStream, err)
 				if c.Writer.Size() != writerSizeBeforeForward {
 					h.handleCCFailoverExhausted(c, failoverErr, true)
 					return
@@ -569,7 +577,7 @@ func (h *GatewayHandler) ChatCompletions(c *gin.Context) {
 					return
 				}
 			}
-			h.reportSubPilotForwardFailure(c, apiKey, account, selection, reqModel, selectionSessionHash, reqStream, nil, err)
+			pilot.fail(c, apiKey, reqModel, selectionSessionHash, reqStream, err)
 			upstreamErrorAlreadyCommunicated := compositePoolDelegatedForwardErrorAlreadyCommunicated(c, delegated, writerSizeBeforeForward, err)
 			wroteFallback := false
 			if !upstreamErrorAlreadyCommunicated {

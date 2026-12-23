@@ -26,6 +26,18 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('announcement fetch ownership', () => {
+  it('refetches the targeted user list after an admin change without repeating shown popups', async () => {
+    const store = useAnnouncementStore()
+    list.mockResolvedValueOnce([notice(1)]).mockResolvedValueOnce([notice(1), notice(2)])
+    await store.fetchAnnouncements()
+    expect(store.currentPopup?.id).toBe(1)
+    store.invalidateList()
+    expect(store.announcements).toEqual([])
+    await store.fetchAnnouncements()
+    expect(list).toHaveBeenCalledTimes(2)
+    expect(store.currentPopup?.id).toBe(2)
+  })
+
   it('does not restore announcements or popups after logout resets the store', async () => {
     const store = useAnnouncementStore()
     const old = pendingList()
@@ -102,5 +114,18 @@ describe('announcement fetch ownership', () => {
     current.resolve([])
     await request
     expect(store.loading).toBe(false)
+  })
+
+  it('shares a two-minute refresh window across navigation and foreground polling', async () => {
+    const now = vi.spyOn(Date, 'now').mockReturnValue(1000)
+    const store = useAnnouncementStore()
+    list.mockResolvedValue([])
+    await store.fetchAnnouncements()
+    now.mockReturnValue(120_999)
+    await store.fetchAnnouncements()
+    expect(list).toHaveBeenCalledTimes(1)
+    now.mockReturnValue(121_000)
+    await store.fetchAnnouncements()
+    expect(list).toHaveBeenCalledTimes(2)
   })
 })

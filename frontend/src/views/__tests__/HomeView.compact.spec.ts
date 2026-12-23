@@ -121,6 +121,7 @@ describe('HomeView modes', () => {
 
   it('uses configured docs and sends visitors through login to their chosen studio', () => {
     const page = mountHome({ doc_url: 'https://example.com/docs' })
+    expect(page.find('header [data-testid="locale-switcher"]').exists()).toBe(false)
     expect(page.get('nav a[target="_blank"]').attributes('href')).toBe('https://example.com/docs')
     expect(page.get('.actions').getComponent(RouterLinkStub).props('to')).toBe('/login?redirect=/images')
     expect(page.get('nav').getComponent(RouterLinkStub).props('to')).toBe('/login')
@@ -330,6 +331,7 @@ describe('HomeView modes', () => {
     const wrapper = mountHome({ compact_home_enabled: true, home_content: ' \n\t ' })
 
     expect(wrapper.get('[data-testid="compact-home"]').text()).toContain('Test site')
+    expect(wrapper.find('header [data-testid="locale-switcher"]').exists()).toBe(false)
   })
 
   it.each([undefined, false])('selects the default home when compact mode is %s', (enabled) => {

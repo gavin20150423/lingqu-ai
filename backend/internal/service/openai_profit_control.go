@@ -132,7 +132,14 @@ type openAIProfitControlGate struct {
 // 利润门。ctx 携带 WithOpenAIProfitControlSuppressed 标记（门范围外流量）时
 // 只固定 pricingAt、不装门。handler 各文本入口应在选号循环前调用一次。
 func (s *OpenAIGatewayService) WithOpenAIRequestPricingContext(ctx context.Context, groupID *int64) (context.Context, time.Time) {
-	pricingAt := timezone.Now()
+	return s.WithOpenAIRequestPricingContextAt(ctx, groupID, timezone.Now())
+}
+
+// WithOpenAIRequestPricingContextAt 将 HTTP 入口捕获的时刻同步用于利润准入、售价与采购成本。
+func (s *OpenAIGatewayService) WithOpenAIRequestPricingContextAt(ctx context.Context, groupID *int64, pricingAt time.Time) (context.Context, time.Time) {
+	if pricingAt.IsZero() {
+		pricingAt = timezone.Now()
+	}
 	ctx = context.WithValue(ctx, openAIPricingAtCtxKey{}, pricingAt)
 	return s.withOpenAIProfitControlGate(ctx, groupID), pricingAt
 }

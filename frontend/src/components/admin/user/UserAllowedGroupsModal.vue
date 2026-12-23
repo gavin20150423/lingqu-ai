@@ -8,7 +8,7 @@
         </div>
         <div class="flex-1">
           <p class="text-lg font-semibold text-gray-900 dark:text-white">{{ user.email }}</p>
-          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">{{ t('admin.users.groupConfigHint', { email: user.email }) }}</p>
+          <p class="mt-1 text-sm text-gray-600 dark:text-gray-400">管理分组访问权限，专属倍率可在价格中心调整。</p>
         </div>
       </div>
 
@@ -75,18 +75,12 @@
                   </div>
                 </div>
 
-                <!-- 专属倍率输入 -->
-                <div class="flex flex-shrink-0 items-center gap-3">
-                  <label class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ t('admin.users.customRate') }}</label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    min="0.001"
-                    :value="config.customRate ?? ''"
-                    @input="updateCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
-                    :placeholder="String(config.defaultRate)"
-                    class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
-                  />
+                <div class="shrink-0 text-right text-sm">
+                  <div v-if="config.customRate != null">{{ t('admin.users.customRate') }} ×{{ config.customRate }}</div>
+                  <RouterLink
+                    :to="{ path: '/admin/price-center', query: { tab: 'groups', group: config.groupId, rates: '1' } }"
+                    target="_blank" rel="noopener" class="text-primary-600 hover:underline dark:text-primary-400"
+                  >{{ t('nav.priceCenter') }} ↗</RouterLink>
                 </div>
               </div>
             </div>
@@ -155,18 +149,12 @@
                   </div>
                 </div>
 
-                <!-- 专属倍率输入 -->
-                <div class="flex flex-shrink-0 items-center gap-3">
-                  <label class="text-sm font-medium text-gray-600 dark:text-gray-400">{{ t('admin.users.customRate') }}</label>
-                  <input
-                    type="number"
-                    step="0.001"
-                    min="0.001"
-                    :value="config.customRate ?? ''"
-                    @input="updateCustomRate(config.groupId, ($event.target as HTMLInputElement).value)"
-                    :placeholder="String(config.defaultRate)"
-                    class="hide-spinner w-24 rounded-lg border border-gray-300 bg-white px-3 py-2 text-sm font-medium transition-colors focus:border-primary-500 focus:outline-none focus:ring-2 focus:ring-primary-500/20 dark:border-dark-500 dark:bg-dark-700 dark:focus:border-primary-500"
-                  />
+                <div class="shrink-0 text-right text-sm">
+                  <div v-if="config.customRate != null">{{ t('admin.users.customRate') }} ×{{ config.customRate }}</div>
+                  <RouterLink
+                    :to="{ path: '/admin/price-center', query: { tab: 'groups', group: config.groupId, rates: '1' } }"
+                    target="_blank" rel="noopener" class="text-primary-600 hover:underline dark:text-primary-400"
+                  >{{ t('nav.priceCenter') }} ↗</RouterLink>
                 </div>
               </div>
             </div>
@@ -226,7 +214,6 @@ const appStore = useAppStore()
 
 const groups = ref<Group[]>([])
 const groupConfigs = ref<GroupRateConfig[]>([])
-const originalGroupRates = ref<Record<number, number>>({}) // 记录原始专属倍率，用于检测删除
 const loading = ref(false)
 const loaded = ref(false)
 const submitting = ref(false)
@@ -260,9 +247,6 @@ const load = async () => {
     const userAllowedGroups = props.user?.allowed_groups || []
     const userGroupRates = props.user?.group_rates || {}
     restrictPublicGroups.value = props.user?.restrict_public_groups ?? false
-
-    // 保存原始专属倍率，用于检测删除操作
-    originalGroupRates.value = { ...userGroupRates }
 
     groupConfigs.value = groups.value.map((g) => ({
       groupId: g.id,
@@ -308,18 +292,6 @@ const toggleRestrictPublicGroups = () => {
   }
 }
 
-const updateCustomRate = (groupId: number, value: string) => {
-  const config = groupConfigs.value.find((c) => c.groupId === groupId)
-  if (config) {
-    if (value === '' || value === null || value === undefined) {
-      config.customRate = null
-    } else {
-      const numValue = parseFloat(value)
-      config.customRate = isNaN(numValue) ? null : numValue
-    }
-  }
-}
-
 const handleSave = async () => {
   if (!props.user || !loaded.value) return
   submitting.value = true
@@ -331,26 +303,9 @@ const handleSave = async () => {
       .filter((c) => c.isSelected && (c.isExclusive || restrictPublicGroups.value))
       .map((c) => c.groupId)
 
-    // 构建 group_rates
-    // - 有新专属倍率: 设置为该值
-    // - 原本有专属倍率但现在被清空: 设置为 null（表示删除）
-    const groupRates: Record<number, number | null> = {}
-    for (const c of groupConfigs.value) {
-      const hadOriginalRate = originalGroupRates.value[c.groupId] !== undefined
-
-      if (c.customRate !== null) {
-        // 有专属倍率
-        groupRates[c.groupId] = c.customRate
-      } else if (hadOriginalRate) {
-        // 原本有专属倍率，现在被清空，需要显式删除
-        groupRates[c.groupId] = null
-      }
-    }
-
     await adminAPI.users.update(props.user.id, {
       allowed_groups: allowedGroups,
       restrict_public_groups: restrictPublicGroups.value,
-      group_rates: Object.keys(groupRates).length > 0 ? groupRates : undefined,
     })
 
     appStore.showSuccess(t('admin.users.groupConfigUpdated'))
@@ -363,15 +318,3 @@ const handleSave = async () => {
   }
 }
 </script>
-
-<style scoped>
-/* 隐藏数字输入框的箭头按钮 */
-.hide-spinner::-webkit-outer-spin-button,
-.hide-spinner::-webkit-inner-spin-button {
-  -webkit-appearance: none;
-  margin: 0;
-}
-.hide-spinner {
-  -moz-appearance: textfield;
-}
-</style>

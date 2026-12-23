@@ -1,0 +1,54 @@
+/* Creative tools share this palette with dialogs teleported to body.
+   Component fallbacks retain the original dark colors. Media and captions
+   over images keep their own colors in either mode. */
+html:not(.dark) body[data-user-theme="studio"] {
+  --cr-scheme: light;
+  --cr-base: #f5f7fb;
+  --cr-panel: #fff;
+  --cr-panel-soft: #f8fafd;
+  --cr-inset: #f0f4fa;
+  --cr-hover: #e9eff9;
+  --cr-line: #dce3ee;
+  --cr-control-line: #ced9e9;
+  --cr-line-strong: #a8bad6;
+  --cr-scroll: #c3d0e1;
+  --cr-ink: #182438;
+  --cr-copy: #364961;
+  --cr-muted: #50627a;
+  --cr-subtle: #5c6d84;
+  --cr-blue: #315dcc;
+  --cr-blue-deep: #254da4;
+  --cr-active: #e7efff;
+  --cr-active-soft: #f0f5ff;
+  --cr-active-line: #abc4f6;
+  --cr-focus: #6489de;
+  --cr-ring: #426fd31a;
+  --cr-primary: #315dcc;
+  --cr-primary-end: #5152ca;
+  --cr-primary-hover: #224cb9;
+  --cr-primary-end-hover: #4141b6;
+  --cr-on-primary: #fff;
+  --cr-teal: #046f76;
+  --cr-teal-soft: #e2f6f5;
+  --cr-teal-line: #a8dcd9;
+  --cr-good: #077350;
+  --cr-good-soft: #e5f7ef;
+  --cr-warn: #945006;
+  --cr-warn-soft: #fff5e4;
+  --cr-warn-line: #f7d6a7;
+  --cr-bad: #b03744;
+  --cr-bad-soft: #fff0f2;
+  --cr-bad-line: #f8c6ce;
+  --cr-violet: #6546ba;
+  --cr-violet-soft: #efebff;
+  --cr-violet-line: #d0c5f6;
+  --cr-shadow: #1f3b6414;
+  --cr-shadow-raised: #182e5526;
+  --cr-backdrop: #23365754;
+  --cr-glass: #ffffffed;
+  --cr-grid: #b9cae2;
+  --cr-glow: #beddf974;
+  --cr-lilac: #ded8ff5e;
+  --cr-dots: #80a6de40;
+  --cr-tint-weight: 47%;
+}

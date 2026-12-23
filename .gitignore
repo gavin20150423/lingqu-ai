@@ -95,6 +95,7 @@ temp/
 dist/
 build/
 release/
+!backend/internal/release/
 
 # 后端嵌入的前端构建产物
 # Keep a placeholder file so `//go:embed all:dist` always has a match in CI/lint,
@@ -129,12 +130,19 @@ scripts
 #openspec/
 code-reviews/
 AGENTS.md
+!/AGENTS.md
 backend/cmd/server/server
 deploy/docker-compose.override.yml
 .gocache/
 vite.config.js
 docs/*
+!docs/FRONTEND_RELEASE_CN.md
+!docs/TOS_MEDIA_LIBRARY_CN.md
+!docs/MEDIA_STORAGE_CN.md
+!docs/CONFIG_RELOAD_CN.md
+!docs/SUBPILOT_ADMIN_CN.md
 !docs/VIDEO_API_PUBLIC_CN.md
+!docs/VIDEO_ADAPTER_CN.md
 !docs/ANTIGRAVITY_ATTRIBUTION_429.md
 !docs/agent-resource-safety.md
 !docs/moego-json-batching.md

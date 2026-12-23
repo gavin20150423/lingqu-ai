@@ -7,6 +7,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/google/uuid"
 )
 
@@ -87,6 +88,10 @@ func (s *PaymentOrderExpiryService) Stop() {
 }
 
 func (s *PaymentOrderExpiryService) runOnce() {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	// Multi-instance guard: only the leader reconciles/expires orders per cycle,
 	// avoiding N× upstream payment-provider API calls and update races.
 	lockCtx, lockCancel := context.WithTimeout(context.Background(), 2*time.Second)

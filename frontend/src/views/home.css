@@ -26,7 +26,7 @@
 .lingqu-home :deep(.deepseek) { --color: #719fff; }
 .lingqu-home :deep(:is(.tile,.glyph) path) { fill: var(--color); }
 .lingqu-home :deep(.gemini :is(.tile,.glyph) path) { fill: url(#gemini); }
-.mast, .brand, .mast nav, .language, .login, .actions, .actions > *, .lingqu-home footer, .guide, .mode, .playback {
+.mast, .brand, .mast nav, .login, .actions, .actions > *, .lingqu-home footer, .guide, .mode, .playback {
   display: flex;
   align-items: center;
 }
@@ -46,10 +46,6 @@
 .brand strong { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; font-weight: 750; }
 .mast nav { gap: clamp(16px, 2.4vw, 42px); font-size: 14px; color: #cddce7; flex: none; }
 .mast nav > a:hover { color: white; }
-.language { position: relative; }
-.language > svg { position: absolute; pointer-events: none; left: 0; width: 19px; height: 19px; }
-.language :deep(.relative > button) { background: transparent; color: #dce7fe; padding: 10px 0 10px 26px; }
-.language :deep(.relative > button span:first-child) { display: none; }
 .login, .actions > *, .mode, .playback {
   justify-content: center;
   gap: 9px;
@@ -353,6 +349,79 @@
 .lingqu-home :deep(.exhibit .cta:hover) { transform: translateY(-2px); box-shadow: 0 0 34px #51dcff47; }
 .lingqu-home :deep(.exhibit .cta svg) { transition: transform .24s; }
 .lingqu-home :deep(.exhibit .cta:hover svg) { transform: translateX(3px); }
+
+/* The stage changes with the page. Text and controls over the globe keep their night palette. */
+.lingqu-home.daylight {
+  --ink: #182438;
+  --copy: #415674;
+  --blue: #2c5cc6;
+  --line: #b9cce5;
+  --glass: #ffffffcf;
+  color: var(--ink);
+  background: #f5f7fb;
+}
+.daylight .space {
+  background:
+    radial-gradient(ellipse at 9% 57%, #c9eef9b8, transparent 46%),
+    radial-gradient(ellipse at 94% 33%, #dcdfffad, transparent 48%),
+    radial-gradient(ellipse at center, #c8e0ff, #f7faff 75%);
+}
+.daylight .grid-sky { stroke: #5781b4; opacity: .16; }
+.daylight :deep(:is(button,a):focus-visible) { outline-color: var(--blue); }
+.daylight .mast nav, .daylight .guide, .daylight .company, .daylight .specialty { color: var(--copy); }
+.daylight .guide:hover, .daylight .mast a:not(.login):hover, .daylight .focus-model strong svg { color: var(--blue); }
+.daylight :is(.mode,.playback) {
+  color: var(--ink);
+  background: var(--glass);
+  border-color: var(--line);
+  box-shadow: 0 3px 12px #1737660a;
+}
+.daylight :is(.mode,.playback):hover { color: var(--blue); background: white; border-color: #86a7d6; }
+.daylight .mast .login, .daylight :deep(.exhibit .cta) {
+  background: linear-gradient(115deg, #2658bd, #3c66d6);
+  color: white;
+  border-color: transparent;
+  box-shadow: 0 5px 18px #2147a92b;
+}
+.daylight .mast .login:hover, .daylight :deep(.exhibit .cta:hover) {
+  background: #234eac;
+  box-shadow: 0 8px 22px #2147a93b;
+}
+.daylight .chapters button::after { background: #849bbc; }
+.daylight .chapters button:is([aria-current],:hover)::after { background: var(--blue); box-shadow: 0 0 9px #386dd955; }
+.daylight .chapters span { background: white; color: var(--ink); box-shadow: 0 4px 20px #18376124; }
+.daylight .stage-copy, .daylight :deep(.hub) { color: #f2f8ff; }
+.daylight .stage-copy :is(button,a):focus-visible { outline-color: #9fdfff; }
+.daylight :deep(.earth) { background-color: #071629; }
+.daylight :deep(.ring) { border-color: #3b82bc60; }
+.daylight :deep(.ring-2) { border-color: #8055bf54; }
+.daylight :deep(.node small) { color: #fff; background: #102346ed; padding: 2px 7px; border-radius: 6px; text-shadow: none; }
+.daylight .focus-model .glyph { background-color: #10233d; box-shadow: 0 8px 24px #12336822; }
+
+.daylight :deep(.backdrop .lit) { opacity: .22; }
+.daylight :deep(.backdrop::after) {
+  background: linear-gradient(#f7fbffed, #e9f3ff30 38%, #e9f3ff35 60%, #f5f8fff5 95%);
+}
+.daylight :deep(.caption small), .daylight :deep(.caption p), .daylight :deep(.counter) { color: var(--copy); }
+.daylight :deep(.counter span) { color: var(--ink); }
+.daylight :deep(.ticks button::after) { background: #9aaeca; }
+.daylight :deep(.ticks button:is([aria-current],:hover)::after) { background: var(--blue); }
+
+.daylight :deep(.exhibit h2) { background-image: linear-gradient(135deg, #14294b 20%, #245bbb 67%, #5745ac); }
+.daylight :deep(.studio) { background: linear-gradient(105deg, #f9fbfff2 13%, #eff5ff9e 90%); }
+.daylight :deep(.studio .ambient) { opacity: .13; }
+.daylight :deep(.art-meta), .daylight :deep(.prompt-heading button), .daylight :deep(.endpoint svg) { color: var(--blue); }
+.daylight :deep(.prompt-heading) { color: var(--ink); border-color: var(--line); }
+.daylight :deep(.prompt-heading button:hover) { color: #173e8c; }
+.daylight :deep(.prompt-copy p), .daylight :deep(.drag-tip), .daylight :deep(.gateway-heading p) { color: var(--copy); }
+.daylight :deep(.compare) { color: white; box-shadow: 0 20px 65px #233f702b; }
+.daylight :deep(.film button[aria-current]), .daylight :deep(.compare:has(input:focus-visible)) { outline-color: var(--blue); }
+.daylight :deep(.gateway) { background: radial-gradient(ellipse at center, #bdd9faad, #eff5ff88 52%, #f5f7fbd9); }
+.daylight :deep(.signal canvas) { filter: saturate(1.4) brightness(.68); }
+.daylight :deep(.providers button[aria-pressed=true]) { box-shadow: 0 0 0 2px white, 0 0 0 4px var(--blue); }
+.daylight :deep(.endpoint) { background-color: var(--glass); border-color: var(--line); color: var(--ink); }
+.daylight :deep(.endpoint:hover) { border-color: var(--blue); }
+
 @media (max-aspect-ratio: 1/1), (max-width: 720px) {
   .guide.browse { display: none; }
   :where(.lingqu-home) :deep(:where(.exhibit) h2) { font-size: clamp(26px, 4.4dvh, 44px); }
@@ -368,9 +437,6 @@
   .mast nav { gap: 13px; }
   .brand { font-size: 19px; gap: 6px; }
   .brand img { width: 31px; height: 31px; }
-  .language :deep(.relative > button) { width: 28px; height: 38px; padding: 0; overflow: hidden; color: transparent; }
-  .language > svg { left: 5px; }
-  .language :deep(.relative > button > :is(svg,span)) { display: none; }
   .login { min-width: 62px; height: 36px; padding-inline: 12px; }
   .chapters { top: auto; bottom: var(--foot); left: 50%; right: auto; display: flex; transform: translateX(-50%); }
   .chapters button { width: 27px; }
@@ -399,7 +465,7 @@
     justify-items: end;
     row-gap: 6px;
   }
-  .mast:has(nav > a:nth-of-type(3)) :is(.language,.login) { grid-row: 1; }
+  .mast:has(nav > a:nth-of-type(3)) .login { grid-row: 1; grid-column: 1 / -1; }
   .lingqu-home.showing .mode { max-width: 31vw; padding: 0 7px; white-space: nowrap; overflow: hidden; }
   .lingqu-home.showing:lang(en) .mode svg { display: none; }
   .lingqu-home.showing:lang(en) .mode { font-size: 11px; }

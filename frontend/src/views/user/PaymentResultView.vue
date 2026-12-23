@@ -1,5 +1,5 @@
 <template>
-  <div class="flex min-h-screen items-center justify-center bg-gray-50 px-4 dark:bg-dark-900">
+  <div class="flex min-h-screen items-center justify-center bg-gray-50 px-4 dark:bg-dark-900 studio-receipt">
     <div class="w-full max-w-md space-y-6">
       <!-- Loading -->
       <div v-if="loading" class="flex items-center justify-center py-20">
@@ -478,3 +478,18 @@ onBeforeUnmount(() => {
   clearStatusRefreshTimer()
 })
 </script>
+
+<style scoped>
+.studio-receipt { background:radial-gradient(ellipse at 50% 15%,#14233a 0,transparent 58%),#0a0c12; padding-block:36px; color:#f3f5fc }
+.studio-receipt .bg-white { background:#131823; border:1px solid #2b3242; border-radius:16px; box-shadow:none }
+.studio-receipt .text-gray-900 { color:#f3f5fc }
+.studio-receipt .text-gray-500 { color:#a9b0c2 }
+.studio-receipt .justify-between { align-items:baseline; gap:18px; overflow-wrap:anywhere }
+.studio-receipt .justify-between span:first-child { flex:none }
+.studio-receipt .bg-green-100 { background:#173333 }
+.studio-receipt .bg-yellow-100 { background:#392e23 }
+.studio-receipt .bg-red-100 { background:#411f2e }
+.studio-receipt .btn { border-radius:11px; padding:12px; font-weight:600; box-shadow:none }
+.studio-receipt .btn-primary { background:linear-gradient(110deg,#93e6ff,#a59bff); color:#101827; border:none }
+.studio-receipt .btn-secondary { background:#191f2c; color:#e7edfc; border:1px solid #30394c }
+</style>

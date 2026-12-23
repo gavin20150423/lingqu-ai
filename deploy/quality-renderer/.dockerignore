@@ -1,0 +1,8 @@
+*
+!Dockerfile
+!requirements.txt
+!LICENSE.auto-pelican
+!pelican_eval/
+!pelican_eval/*.py
+!server.py
+!worker.py

@@ -19,6 +19,7 @@
 </template>
 
 <script setup lang="ts">
+import { isDark as isDarkMode } from '@/composables/useAppearance'
 import { computed } from 'vue'
 import { useI18n } from 'vue-i18n'
 import {
@@ -35,6 +36,7 @@ import {
 import { Line } from 'vue-chartjs'
 import LoadingSpinner from '@/components/common/LoadingSpinner.vue'
 import type { TrendDataPoint } from '@/types'
+import { compactTimeTicks } from './compactTimeTicks'
 
 ChartJS.register(
   CategoryScale,
@@ -52,11 +54,8 @@ const { t } = useI18n()
 const props = defineProps<{
   trendData: TrendDataPoint[]
   loading?: boolean
+  compact?: boolean
 }>()
-
-const isDarkMode = computed(() => {
-  return document.documentElement.classList.contains('dark')
-})
 
 const chartColors = computed(() => ({
   text: isDarkMode.value ? '#e5e7eb' : '#374151',
@@ -75,7 +74,7 @@ const chartData = computed(() => {
     labels: props.trendData.map((d) => d.date),
     datasets: [
       {
-        label: 'Input',
+        label: props.compact ? t('admin.dashboard.input') : 'Input',
         data: props.trendData.map((d) => d.input_tokens),
         borderColor: chartColors.value.input,
         backgroundColor: `${chartColors.value.input}20`,
@@ -83,7 +82,7 @@ const chartData = computed(() => {
         tension: 0.3
       },
       {
-        label: 'Output',
+        label: props.compact ? t('admin.dashboard.output') : 'Output',
         data: props.trendData.map((d) => d.output_tokens),
         borderColor: chartColors.value.output,
         backgroundColor: `${chartColors.value.output}20`,
@@ -91,7 +90,7 @@ const chartData = computed(() => {
         tension: 0.3
       },
       {
-        label: 'Cache Creation',
+        label: props.compact ? t('usage.cacheCreationTokensLabel') : 'Cache Creation',
         data: props.trendData.map((d) => d.cache_creation_tokens),
         borderColor: chartColors.value.cacheCreation,
         backgroundColor: `${chartColors.value.cacheCreation}20`,
@@ -99,7 +98,7 @@ const chartData = computed(() => {
         tension: 0.3
       },
       {
-        label: 'Cache Read',
+        label: props.compact ? t('usage.cacheReadTokensLabel') : 'Cache Read',
         data: props.trendData.map((d) => d.cache_read_tokens),
         borderColor: chartColors.value.cacheRead,
         backgroundColor: `${chartColors.value.cacheRead}20`,
@@ -107,7 +106,7 @@ const chartData = computed(() => {
         tension: 0.3
       },
       {
-        label: 'Cache Hit Rate',
+        label: props.compact ? t('usage.cacheHitRate') : 'Cache Hit Rate',
         data: props.trendData.map((d) => {
           const totalPromptTokens = d.input_tokens + d.cache_read_tokens + d.cache_creation_tokens
           return totalPromptTokens > 0 ? (d.cache_read_tokens / totalPromptTokens) * 100 : 0
@@ -126,6 +125,12 @@ const chartData = computed(() => {
 const lineOptions = computed(() => ({
   responsive: true,
   maintainAspectRatio: false,
+  ...(props.compact ? {
+    elements: {
+      line: { borderWidth: 2 },
+      point: { radius: props.trendData.length > 1 ? 0 : 3, hoverRadius: 4 }
+    }
+  } : {}),
   interaction: {
     intersect: false,
     mode: 'index' as const
@@ -137,7 +142,8 @@ const lineOptions = computed(() => ({
         color: chartColors.value.text,
         usePointStyle: true,
         pointStyle: 'circle',
-        padding: 15,
+        padding: props.compact ? 10 : 15,
+        ...(props.compact ? { boxHeight: 7, pointStyleWidth: 8 } : {}),
         font: {
           size: 11
         }
@@ -155,6 +161,9 @@ const lineOptions = computed(() => ({
           const dataIndex = tooltipItems[0]?.dataIndex
           if (dataIndex !== undefined && props.trendData[dataIndex]) {
             const data = props.trendData[dataIndex]
+            if (props.compact) {
+              return `${t('admin.dashboard.actual')} $${formatCost(data.actual_cost)} · ${t('admin.dashboard.standard')} $${formatCost(data.cost)}`
+            }
             return `Actual: $${formatCost(data.actual_cost)} | Standard: $${formatCost(data.cost)}`
           }
           return ''
@@ -165,9 +174,11 @@ const lineOptions = computed(() => ({
   scales: {
     x: {
       grid: {
+        display: !props.compact,
         color: chartColors.value.grid
       },
       ticks: {
+        ...(props.compact ? compactTimeTicks : {}),
         color: chartColors.value.text,
         font: {
           size: 10

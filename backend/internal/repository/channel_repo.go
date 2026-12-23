@@ -13,7 +13,42 @@ import (
 )
 
 type channelRepository struct {
-	db *sql.DB
+	db       *sql.DB
+	snapshot *sql.Tx // Only set on a private, read-only reload reader.
+}
+
+func (r *channelRepository) querySnapshot(ctx context.Context, query string, args ...any) (*sql.Rows, error) {
+	if r.snapshot != nil {
+		return r.snapshot.QueryContext(ctx, query, args...)
+	}
+	return r.db.QueryContext(ctx, query, args...)
+}
+
+// ReadChannelSnapshot reads prices, intervals, mappings, group assignments,
+// account costs and platforms from the same committed database revision.
+func (r *channelRepository) ReadChannelSnapshot(ctx context.Context) ([]service.Channel, map[int64]string, error) {
+	tx, err := r.db.BeginTx(ctx, &sql.TxOptions{Isolation: sql.LevelRepeatableRead, ReadOnly: true})
+	if err != nil {
+		return nil, nil, err
+	}
+	defer func() { _ = tx.Rollback() }()
+	reader := channelRepository{snapshot: tx}
+	channels, err := reader.ListAll(ctx)
+	if err != nil {
+		return nil, nil, err
+	}
+	var groupIDs []int64
+	for i := range channels {
+		groupIDs = append(groupIDs, channels[i].GroupIDs...)
+	}
+	platforms, err := reader.GetGroupPlatforms(ctx, groupIDs)
+	if err != nil {
+		return nil, nil, err
+	}
+	if err := tx.Commit(); err != nil {
+		return nil, nil, err
+	}
+	return channels, platforms, nil
 }
 
 // NewChannelRepository 创建渠道数据访问实例
@@ -120,33 +155,81 @@ func (r *channelRepository) GetByID(ctx context.Context, id int64) (*service.Cha
 }
 
 func (r *channelRepository) Update(ctx context.Context, channel *service.Channel) error {
-	return r.runInTx(ctx, func(tx *sql.Tx) error {
-		modelMappingJSON, err := marshalModelMapping(channel.ModelMapping)
-		if err != nil {
-			return err
+	return r.UpdateFields(ctx, channel, nil)
+}
+
+// UpdateFields uses input only for field presence. The service has already
+// merged and validated values on channel. A nil input retains the original
+// full-row Update contract for repository callers.
+func (r *channelRepository) UpdateFields(ctx context.Context, channel *service.Channel, input *service.UpdateChannelInput) error {
+	updatedAt := channel.UpdatedAt
+	err := r.runInTx(ctx, func(tx *sql.Tx) error {
+		var assignments []string
+		var args []any
+		set := func(column string, value any) {
+			args = append(args, value)
+			assignments = append(assignments, fmt.Sprintf("%s = $%d", column, len(args)))
 		}
-		featuresConfigJSON, err := marshalFeaturesConfig(channel.FeaturesConfig)
-		if err != nil {
-			return err
+		if input == nil || input.Name != "" {
+			set("name", channel.Name)
 		}
-		result, err := tx.ExecContext(ctx,
-			`UPDATE channels SET name = $1, description = $2, status = $3, model_mapping = $4, billing_model_source = $5, restrict_models = $6, features = $7, features_config = $8, apply_pricing_to_account_stats = $9, updated_at = NOW()
-			 WHERE id = $10`,
-			channel.Name, channel.Description, channel.Status, modelMappingJSON, channel.BillingModelSource, channel.RestrictModels, channel.Features, featuresConfigJSON, channel.ApplyPricingToAccountStats, channel.ID,
-		)
+		if input == nil || input.Description != nil {
+			set("description", channel.Description)
+		}
+		if input == nil || input.Status != "" {
+			set("status", channel.Status)
+		}
+		if input == nil || input.ModelMapping != nil {
+			data, err := marshalModelMapping(channel.ModelMapping)
+			if err != nil {
+				return err
+			}
+			set("model_mapping", data)
+		}
+		if input == nil || input.BillingModelSource != "" {
+			set("billing_model_source", channel.BillingModelSource)
+		}
+		if input == nil || input.RestrictModels != nil {
+			set("restrict_models", channel.RestrictModels)
+		}
+		if input == nil || input.Features != nil {
+			set("features", channel.Features)
+		}
+		if input == nil || input.FeaturesConfig != nil {
+			data, err := marshalFeaturesConfig(channel.FeaturesConfig)
+			if err != nil {
+				return err
+			}
+			set("features_config", data)
+		}
+		if input == nil || input.ApplyPricingToAccountStats != nil {
+			set("apply_pricing_to_account_stats", channel.ApplyPricingToAccountStats)
+		}
+		// 即使旧客户端未提供版本，也要防止服务读取后、写入前的并发改价被覆盖。
+		assignments = append(assignments, "updated_at = clock_timestamp()")
+		query := fmt.Sprintf("UPDATE channels SET %s WHERE id = $%d AND updated_at = $%d RETURNING updated_at",
+			strings.Join(assignments, ", "), len(args)+1, len(args)+2)
+		args = append(args, channel.ID, channel.UpdatedAt)
+		err := tx.QueryRowContext(ctx, query, args...).Scan(&updatedAt)
+		if err == sql.ErrNoRows {
+			var exists bool
+			if err := tx.QueryRowContext(ctx, `SELECT EXISTS (SELECT 1 FROM channels WHERE id = $1)`, channel.ID).Scan(&exists); err != nil {
+				return fmt.Errorf("check channel version: %w", err)
+			}
+			if !exists {
+				return service.ErrChannelNotFound
+			}
+			return service.ErrChannelVersionConflict
+		}
 		if err != nil {
 			if isUniqueViolation(err) {
 				return service.ErrChannelExists
 			}
 			return fmt.Errorf("update channel: %w", err)
 		}
-		rows, _ := result.RowsAffected()
-		if rows == 0 {
-			return service.ErrChannelNotFound
-		}
 
 		// 更新分组关联
-		if channel.GroupIDs != nil {
+		if channel.GroupIDs != nil && (input == nil || input.GroupIDs != nil) {
 			if err := setGroupIDsTx(ctx, tx, channel.ID, channel.GroupIDs); err != nil {
 				return err
 			}
@@ -155,7 +238,7 @@ func (r *channelRepository) Update(ctx context.Context, channel *service.Channel
 		// 更新模型定价。nil = 调用方未提供该字段（保持原样）；非 nil = 全量替换，
 		// 空切片即「清空全部定价」（先 DELETE 再插 0 条）。空切片的清空意图必须由
 		// handler 层用 clear_model_pricing 显式确认，见 channel_handler.Update。
-		if channel.ModelPricing != nil {
+		if channel.ModelPricing != nil && (input == nil || input.ModelPricing != nil) {
 			if err := replaceModelPricingTx(ctx, tx, channel.ID, channel.ModelPricing); err != nil {
 				return err
 			}
@@ -163,7 +246,7 @@ func (r *channelRepository) Update(ctx context.Context, channel *service.Channel
 
 		// 更新账号统计定价规则。语义同模型定价：nil = 保持原样，非 nil = 全量替换，
 		// 空切片需 handler 层用 clear_account_stats_pricing_rules 显式确认。
-		if channel.AccountStatsPricingRules != nil {
+		if channel.AccountStatsPricingRules != nil && (input == nil || input.AccountStatsPricingRules != nil) {
 			if err := replaceAccountStatsPricingRulesTx(ctx, tx, channel.ID, channel.AccountStatsPricingRules); err != nil {
 				return err
 			}
@@ -171,6 +254,10 @@ func (r *channelRepository) Update(ctx context.Context, channel *service.Channel
 
 		return nil
 	})
+	if err == nil {
+		channel.UpdatedAt = updatedAt
+	}
+	return err
 }
 
 func (r *channelRepository) Delete(ctx context.Context, id int64) error {
@@ -310,7 +397,7 @@ func channelListOrderBy(params pagination.PaginationParams) string {
 }
 
 func (r *channelRepository) ListAll(ctx context.Context) ([]service.Channel, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.querySnapshot(ctx,
 		`SELECT id, name, description, status, model_mapping, billing_model_source, restrict_models, features, features_config, apply_pricing_to_account_stats, created_at, updated_at FROM channels ORDER BY id`,
 	)
 	if err != nil {
@@ -326,8 +413,17 @@ func (r *channelRepository) ListAll(ctx context.Context) ([]service.Channel, err
 		if err := rows.Scan(&ch.ID, &ch.Name, &ch.Description, &ch.Status, &modelMappingJSON, &ch.BillingModelSource, &ch.RestrictModels, &ch.Features, &featuresConfigJSON, &ch.ApplyPricingToAccountStats, &ch.CreatedAt, &ch.UpdatedAt); err != nil {
 			return nil, fmt.Errorf("scan channel: %w", err)
 		}
-		ch.ModelMapping = unmarshalModelMapping(modelMappingJSON)
-		ch.FeaturesConfig = unmarshalFeaturesConfig(featuresConfigJSON)
+		if r.snapshot != nil {
+			if len(modelMappingJSON) > 0 && json.Unmarshal(modelMappingJSON, &ch.ModelMapping) != nil {
+				return nil, fmt.Errorf("invalid channel mapping")
+			}
+			if len(featuresConfigJSON) > 0 && json.Unmarshal(featuresConfigJSON, &ch.FeaturesConfig) != nil {
+				return nil, fmt.Errorf("invalid channel features")
+			}
+		} else {
+			ch.ModelMapping = unmarshalModelMapping(modelMappingJSON)
+			ch.FeaturesConfig = unmarshalFeaturesConfig(featuresConfigJSON)
+		}
 		channels = append(channels, ch)
 		channelIDs = append(channelIDs, ch.ID)
 	}
@@ -370,7 +466,7 @@ func (r *channelRepository) ListAll(ctx context.Context) ([]service.Channel, err
 
 // batchLoadGroupIDs 批量加载多个渠道的分组 ID
 func (r *channelRepository) batchLoadGroupIDs(ctx context.Context, channelIDs []int64) (map[int64][]int64, error) {
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.querySnapshot(ctx,
 		`SELECT channel_id, group_id FROM channel_groups
 		 WHERE channel_id = ANY($1) ORDER BY channel_id, group_id`,
 		pq.Array(channelIDs),
@@ -529,7 +625,7 @@ func (r *channelRepository) GetGroupPlatforms(ctx context.Context, groupIDs []in
 	if len(groupIDs) == 0 {
 		return make(map[int64]string), nil
 	}
-	rows, err := r.db.QueryContext(ctx,
+	rows, err := r.querySnapshot(ctx,
 		`SELECT id, platform FROM groups WHERE id = ANY($1)`,
 		pq.Array(groupIDs),
 	)

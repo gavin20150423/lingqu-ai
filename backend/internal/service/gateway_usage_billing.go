@@ -52,6 +52,7 @@ type RecordUsageInput struct {
 	SessionID          string             // 客户端显式会话标识（session_id / X-Session-Id 等请求头），仅用于用量行会话关联
 	RequestPayloadHash string             // 请求体语义哈希，用于降低 request_id 误复用时的静默误去重风险
 	SubPilotLeaseID    string             // SubPilot select 返回的 lease，用于成功回报并释放 sidecar lease
+	SubPilotRequestID  string             // 原始调度号，不使用账单幂等号
 	SubPilotSessionKey string             // SubPilot select 使用的 session_key，用于成功/失败回报保持 sticky 语义一致
 	ForceCacheBilling  bool               // 强制缓存计费：将 input_tokens 转为 cache_read 计费（用于粘性会话切换）
 	APIKeyService      APIKeyQuotaUpdater // 可选：用于更新API Key配额
@@ -745,6 +746,7 @@ func (s *GatewayService) RecordUsage(ctx context.Context, input *RecordUsageInpu
 		SessionID:          input.SessionID,
 		RequestPayloadHash: input.RequestPayloadHash,
 		SubPilotLeaseID:    input.SubPilotLeaseID,
+		SubPilotRequestID:  input.SubPilotRequestID,
 		SubPilotSessionKey: input.SubPilotSessionKey,
 		ForceCacheBilling:  input.ForceCacheBilling,
 		APIKeyService:      input.APIKeyService,
@@ -768,6 +770,7 @@ type recordUsageCoreInput struct {
 	SessionID          string
 	RequestPayloadHash string
 	SubPilotLeaseID    string
+	SubPilotRequestID  string
 	SubPilotSessionKey string
 	ForceCacheBilling  bool
 	APIKeyService      APIKeyQuotaUpdater
@@ -868,6 +871,14 @@ func usagePricingContext(ctx context.Context, apiKey *APIKey, quotaPlatform stri
 }
 
 func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsageCoreInput) error {
+	pilotReported := false
+	if input.SubPilotLeaseID != "" {
+		defer func() {
+			if !pilotReported {
+				s.ReleaseSubPilotLease(ctx, SubPilotFailureInput{LeaseID: input.SubPilotLeaseID, RequestID: input.SubPilotRequestID, Account: input.Account})
+			}
+		}()
+	}
 	result := input.Result
 	apiKey := input.APIKey
 	user := input.User
@@ -967,6 +978,7 @@ func (s *GatewayService) recordUsageCore(ctx context.Context, input *recordUsage
 	usageLog := s.buildRecordUsageLog(ctx, input, result, apiKey, user, account, subscription,
 		requestedModel, multiplier, imageMultiplier, accountRateMultiplier, billingType, cacheTTLOverridden, cost)
 	s.reportSubPilotSuccess(ctx, usageLog, input, cost, accountRateMultiplier)
+	pilotReported = true
 
 	// 计算账号统计定价费用（使用最终上游模型匹配自定义规则）。纯存储费不是一次模型请求，
 	// 账号统计成本回落 total_cost（官方存储价）。

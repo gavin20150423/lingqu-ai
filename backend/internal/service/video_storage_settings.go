@@ -21,7 +21,7 @@ const (
 	defaultVideoMaxObjectBytes   = int64(4 << 30)
 )
 
-var ErrVideoStorageIncomplete = errors.New("Alibaba Cloud OSS storage is enabled but endpoint/region/bucket/access_key_id/access_key_secret are incomplete")
+var ErrVideoStorageIncomplete = errors.New("video storage: Alibaba Cloud OSS storage is enabled but endpoint/region/bucket/access_key_id/access_key_secret are incomplete")
 
 // VideoObjectStore is the private object-store surface used by generated videos.
 // Objects are intentionally served through the authenticated video endpoint.
@@ -163,7 +163,7 @@ func (s *VideoStorageSettingService) TestConnection(ctx context.Context, in Vide
 		return ErrVideoStorageIncomplete
 	}
 	if s.factory == nil {
-		return errors.New("Alibaba Cloud OSS client factory is not configured")
+		return errors.New("video storage: Alibaba Cloud OSS client factory is not configured")
 	}
 	store, err := s.factory(ctx, cfg)
 	if err != nil {

@@ -43,12 +43,9 @@ function mountCard(item: UserMonitorView) {
       item,
       window: '7d',
       availabilityValue: 100,
-      countdownSeconds: 0,
     },
     global: {
       stubs: {
-        MonitorMetricPair: true,
-        MonitorAvailabilityRow: true,
         MonitorTimeline: true,
       },
     },

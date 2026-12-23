@@ -63,7 +63,7 @@
           <button
             type="button"
             class="btn btn-primary shrink-0"
-            :disabled="!selectedUser || newRate == null || newRate <= 0"
+            :disabled="!loaded || saving || !selectedUser || newRate == null || newRate <= 0"
             @click="handleAddLocal"
           >
             {{ t('common.add') }}
@@ -111,6 +111,11 @@
           <circle class="opacity-25" cx="12" cy="12" r="10" stroke="currentColor" stroke-width="4"></circle>
           <path class="opacity-75" fill="currentColor" d="M4 12a8 8 0 018-8V0C5.373 0 0 5.373 0 12h4zm2 5.291A7.962 7.962 0 014 12H0c0 3.042 1.135 5.824 3 7.938l3-2.647z"></path>
         </svg>
+      </div>
+
+      <div v-else-if="!loaded" class="text-sm text-red-600" role="alert">
+        {{ t('admin.groups.failedToLoad') }}
+        <button type="button" class="underline" @click="loadEntries">重试</button>
       </div>
 
       <!-- 已设置的用户列表 -->
@@ -225,7 +230,7 @@
             v-if="isDirty"
             type="button"
             class="btn btn-primary btn-sm px-4 py-1.5"
-            :disabled="saving"
+            :disabled="saving || !loaded"
             @click="handleSave"
           >
             <Icon v-if="saving" name="refresh" size="sm" class="mr-1 animate-spin" />
@@ -267,6 +272,7 @@ const { t } = useI18n()
 const appStore = useAppStore()
 
 const loading = ref(false)
+const loaded = ref(false)
 const saving = ref(false)
 const serverEntries = ref<GroupRateMultiplierEntry[]>([])
 const localEntries = ref<LocalEntry[]>([])
@@ -310,6 +316,11 @@ const isDirty = computed(() => {
   return localEntries.value.some(e => serverMap.get(e.user_id) !== (e.rate_multiplier ?? null))
 })
 
+function canLeave() {
+  return !saving.value && (!isDirty.value || window.confirm('用户专属倍率尚未保存，确定放弃修改？'))
+}
+defineExpose({ canLeave })
+
 const paginatedLocalEntries = computed(() => {
   const start = (currentPage.value - 1) * pageSize.value
   return localEntries.value.slice(start, start + pageSize.value)
@@ -323,6 +334,7 @@ const loadEntries = async () => {
   if (!props.group) return
   const version = loadVersion
   loading.value = true
+  loaded.value = false
   serverEntries.value = []
   localEntries.value = []
   try {
@@ -331,6 +343,7 @@ const loadEntries = async () => {
     // 仅显示已设置 rate_multiplier 的条目；rpm_override 在另一个弹窗管理，保留不动
     serverEntries.value = raw.filter(e => e.rate_multiplier != null)
     localEntries.value = cloneEntries(serverEntries.value)
+    loaded.value = true
     adjustPage()
   } catch (error) {
     if (version !== loadVersion) return
@@ -359,7 +372,7 @@ watch([() => props.show, () => props.group?.id], ([show]) => {
     newRate.value = null
     loadEntries()
   }
-})
+}, { immediate: true })
 
 const handlePageSizeChange = (newSize: number) => {
   pageSize.value = newSize
@@ -394,6 +407,7 @@ const selectUser = (user: AdminUser) => {
 
 // 本地添加（或覆盖已有用户）
 const handleAddLocal = () => {
+  if (!loaded.value || saving.value) return
   if (!selectedUser.value || newRate.value == null || newRate.value <= 0) return
   const user = selectedUser.value
   const idx = localEntries.value.findIndex(e => e.user_id === user.id)
@@ -461,7 +475,7 @@ const handleCancel = () => {
 
 // 保存：一次性提交所有数据（只提交 rate_multiplier；rpm_override 由独立弹窗管理）
 const handleSave = async () => {
-  if (!props.group) return
+  if (!props.group || saving.value || !loaded.value || !isDirty.value) return
   saving.value = true
   try {
     const entries = localEntries.value
@@ -484,6 +498,7 @@ const handleSave = async () => {
 
 // 关闭时如果有未保存修改，先恢复
 const handleClose = () => {
+  if (!canLeave()) return
   if (isDirty.value) {
     localEntries.value = cloneEntries(serverEntries.value)
   }

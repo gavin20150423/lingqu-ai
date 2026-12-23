@@ -260,6 +260,7 @@
 import { computed, onMounted, onUnmounted, reactive, ref } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
+import { useAnnouncementStore } from '@/stores/announcements'
 import { getPersistedPageSize } from '@/composables/usePersistedPageSize'
 import { adminAPI } from '@/api/admin'
 import { formatDateTime, formatDateTimeLocalInput, parseDateTimeLocalInput } from '@/utils/format'
@@ -282,6 +283,7 @@ import AnnouncementPopup from '@/components/common/AnnouncementPopup.vue'
 
 const { t } = useI18n()
 const appStore = useAppStore()
+const userAnnouncements = useAnnouncementStore()
 
 const announcements = ref<Announcement[]>([])
 const loading = ref(false)
@@ -554,6 +556,7 @@ async function handleSave() {
     if (!editingAnnouncement.value) {
       const payload = buildCreatePayload()
       await adminAPI.announcements.create(payload)
+      userAnnouncements.invalidateList()
       appStore.showSuccess(t('common.success'))
       showEditDialog.value = false
       await loadAnnouncements()
@@ -563,6 +566,7 @@ async function handleSave() {
     const original = editingAnnouncement.value
     const payload = buildUpdatePayload(original)
     await adminAPI.announcements.update(original.id, payload)
+    userAnnouncements.invalidateList()
     appStore.showSuccess(t('common.success'))
     showEditDialog.value = false
     editingAnnouncement.value = null
@@ -589,6 +593,7 @@ async function confirmDelete() {
 
   try {
     await adminAPI.announcements.delete(deletingAnnouncement.value.id)
+    userAnnouncements.invalidateList()
     appStore.showSuccess(t('common.success'))
     showDeleteDialog.value = false
     deletingAnnouncement.value = null

@@ -5,6 +5,8 @@ import (
 	"log"
 	"sync"
 	"time"
+
+	"github.com/Wei-Shaw/sub2api/internal/release"
 )
 
 type CommunityBillingSweeper interface {
@@ -54,6 +56,10 @@ func (s *CommunityBillingService) Stop() {
 }
 
 func (s *CommunityBillingService) runOnce() {
+	if !release.ProcessTasks.Begin() {
+		return
+	}
+	defer release.ProcessTasks.Done()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	if err := s.repo.SweepCommunityBilling(ctx, time.Now()); err != nil {

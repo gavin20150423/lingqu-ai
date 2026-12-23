@@ -1,17 +1,20 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 
-const { post } = vi.hoisted(() => ({
+const { post, get } = vi.hoisted(() => ({
+  get: vi.fn(),
   post: vi.fn(),
 }))
 
 vi.mock('@/api/client', () => ({
   apiClient: {
+    get,
     post,
   },
 }))
 
 import {
   batchUpdateLimits,
+  list,
   bindUserAuthIdentity,
   type AdminBindAuthIdentityRequest,
   type AdminBoundAuthIdentity,
@@ -81,6 +84,16 @@ const batchResponseContractExact: Assert<
   IsExact<BatchUpdateUserLimitsResponse, { affected: number }>
 > = true
 
+describe('admin users list filters', () => {
+  it.each(['any','none',82] as const)('sends the tier and exclusive group %s independently from other filters',async exclusive_group=>{
+    const data={items:[],page:1,pages:1,total:0,page_size:20}
+    get.mockResolvedValueOnce({data})
+    const signal = new AbortController().signal
+    const query={media_tier:'vip' as const,exclusive_group,group_name:'text',api_key_group_id:32}
+    expect(await list(1,20,query,{signal})).toBe(data)
+    expect(get).toHaveBeenLastCalledWith('/admin/users',{params:expect.objectContaining(query),signal})
+  })
+})
 describe('admin users api auth identity binding', () => {
   beforeEach(() => {
     post.mockReset()

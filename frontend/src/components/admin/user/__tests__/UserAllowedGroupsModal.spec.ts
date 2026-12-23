@@ -19,7 +19,7 @@ beforeEach(() => {
 async function openDialog() {
   const wrapper = mount(UserAllowedGroupsModal, {
     props: { show: false, user: { id: 1, email: 'user@example.com', allowed_groups: [7], group_rates: { 7: 0.5 } } as AdminUser },
-    global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' }, PlatformIcon: true } }
+    global: { stubs: { BaseDialog: { props: ['show'], template: '<div v-if="show"><slot /><slot name="footer" /></div>' }, PlatformIcon: true, RouterLink: { props: ["to"], template: '<a :href="to.path + `?group=${to.query.group}&rates=${to.query.rates}`"><slot /></a>' } } }
   })
   await wrapper.setProps({ show: true })
   return wrapper
@@ -60,12 +60,16 @@ describe('UserAllowedGroupsModal load readiness', () => {
     expect(mocks.update).not.toHaveBeenCalled()
   })
 
-  it('preserves existing grants and rates on a successful save', async () => {
+  it('preserves grants and omits read-only group rates on a successful save', async () => {
     const wrapper = await openDialog()
     await flushPromises()
     await wrapper.get('button.btn-primary').trigger('click')
     await flushPromises()
-    expect(mocks.update).toHaveBeenCalledWith(1, { allowed_groups: [7], restrict_public_groups: false, group_rates: { 7: 0.5 } })
+    expect(wrapper.text()).toContain('×0.5')
+    expect(wrapper.find('input[type="number"]').exists()).toBe(false)
+    expect(wrapper.get('a').attributes('href')).toBe('/admin/price-center?group=7&rates=1')
+    expect(mocks.update).toHaveBeenCalledWith(1, { allowed_groups: [7], restrict_public_groups: false })
+    expect(mocks.update.mock.calls[0][1]).not.toHaveProperty('group_rates')
     expect(wrapper.emitted('success')).toHaveLength(1)
   })
 })

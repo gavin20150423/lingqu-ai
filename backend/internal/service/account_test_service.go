@@ -27,6 +27,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/domain"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/claude"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/geminicli"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/openai"
@@ -390,6 +391,11 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 		return s.sendErrorAndEnd(c, "Account not found")
 	}
 	bindAccountTestPlatform(c, account)
+	// A delegated probe may race a platform change after the worker's database
+	// snapshot. Do not let an unknown provider reach the Claude fallback below.
+	if c.GetBool(accountTestDelegatedProbeKey) && !domain.IsConcretePlatform(account.Platform) && account.Platform != "claude" {
+		return s.sendErrorAndEnd(c, "Unsupported probe platform")
+	}
 
 	// Synthetic UI load-test accounts exercise the real SSE parsing and modal
 	// interactions, but intentionally do not send their placeholder credentials
@@ -464,6 +470,9 @@ func (s *AccountTestService) TestAccountConnection(c *gin.Context, accountID int
 // video providers expose their model catalog and do not require a generation
 // request merely to validate credentials.
 func (s *AccountTestService) testXiaoAPIAccountConnection(c *gin.Context, account *Account, modelID string) error {
+	if !account.acceptsNewVideoJobs() {
+		return s.sendErrorAndEnd(c, "该视频协议已停用，无法进行模型探测。")
+	}
 	if s.httpUpstream == nil {
 		return s.sendErrorAndEnd(c, "HTTP upstream not configured")
 	}
@@ -940,6 +949,9 @@ func (s *AccountTestService) testBedrockAccountConnection(c *gin.Context, ctx co
 		text = result.Content[0].Text
 	}
 	if text == "" {
+		if c.GetBool(accountTestDelegatedProbeKey) {
+			return s.sendErrorAndEnd(c, "Bedrock probe returned no text")
+		}
 		text = "(empty response)"
 	}
 
@@ -2867,11 +2879,11 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 		}
 
 		line = strings.TrimSpace(line)
-		if line == "" || !strings.HasPrefix(line, "data: ") {
+		if line == "" || !sseDataPrefix.MatchString(line) {
 			continue
 		}
 
-		jsonStr := strings.TrimPrefix(line, "data: ")
+		jsonStr := sseDataPrefix.ReplaceAllString(line, "")
 		if jsonStr == "[DONE]" {
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
@@ -2885,8 +2897,14 @@ func (s *AccountTestService) processGeminiStream(c *gin.Context, body io.Reader)
 		// Support two Gemini response formats:
 		// - AI Studio: {"candidates": [...]}
 		// - Gemini CLI: {"response": {"candidates": [...]}}
+		if c.GetBool(accountTestDelegatedProbeKey) && data["error"] != nil {
+			return s.sendErrorAndEnd(c, delegatedProbeError(data))
+		}
 		if resp, ok := data["response"].(map[string]any); ok && resp != nil {
 			data = resp
+			if c.GetBool(accountTestDelegatedProbeKey) && data["error"] != nil {
+				return s.sendErrorAndEnd(c, delegatedProbeError(data))
+			}
 		}
 		if candidates, ok := data["candidates"].([]any); ok && len(candidates) > 0 {
 			if candidate, ok := candidates[0].(map[string]any); ok {
@@ -3024,6 +3042,9 @@ func (s *AccountTestService) processClaudeStream(c *gin.Context, body io.Reader)
 		}
 
 		eventType, _ := data["type"].(string)
+		if c.GetBool(accountTestDelegatedProbeKey) && data["error"] != nil {
+			return s.sendErrorAndEnd(c, delegatedProbeError(data))
+		}
 
 		switch eventType {
 		case "content_block_delta":
@@ -3127,6 +3148,7 @@ func (s *AccountTestService) processOpenAIChatCompletionsStream(c *gin.Context, 
 func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader) error {
 	reader := bufio.NewReader(body)
 	seenCompleted := false
+	seenText := false
 
 	for {
 		line, err := reader.ReadString('\n')
@@ -3161,14 +3183,34 @@ func (s *AccountTestService) processOpenAIStream(c *gin.Context, body io.Reader)
 		}
 
 		eventType, _ := data["type"].(string)
+		if c.GetBool(accountTestDelegatedProbeKey) && data["error"] != nil {
+			return s.sendErrorAndEnd(c, delegatedProbeError(data))
+		}
 
 		switch eventType {
 		case "response.output_text.delta":
 			// OpenAI Responses API uses "delta" field for text content
 			if delta, ok := data["delta"].(string); ok && delta != "" {
+				seenText = true
 				s.sendEvent(c, TestEvent{Type: "content", Text: delta})
 			}
 		case "response.completed", "response.done":
+			if c.GetBool(accountTestDelegatedProbeKey) {
+				response, _ := data["response"].(map[string]any)
+				if response["error"] != nil || response["status"] == "failed" {
+					return s.sendErrorAndEnd(c, delegatedProbeError(response))
+				}
+				// Some compatible relays send only the final Responses object.
+				if !seenText {
+					for _, item := range gjson.Get(jsonStr, "response.output").Array() {
+						for _, part := range item.Get("content").Array() {
+							if text := part.Get("text"); text.Type == gjson.String && text.String() != "" {
+								s.sendEvent(c, TestEvent{Type: "content", Text: text.String()})
+							}
+						}
+					}
+				}
+			}
 			s.sendEvent(c, TestEvent{Type: "test_complete", Success: true})
 			return nil
 		case "response.failed":
@@ -3480,25 +3522,41 @@ func (s *AccountTestService) sendErrorAndEnd(c *gin.Context, errorMsg string) er
 // RunTestBackground executes an account test in-memory (no real HTTP client),
 // capturing SSE output via httptest.NewRecorder, then parses the result.
 func (s *AccountTestService) RunTestBackground(ctx context.Context, accountID int64, modelID string) (*ScheduledTestResult, error) {
-	return s.RunTestBackgroundWithPrompt(ctx, accountID, modelID, "", 0, "")
+	return s.runTestBackground(ctx, accountID, modelID, "", AccountTestOptions{}, false)
+}
+
+const accountTestDelegatedProbeKey = "account_test_delegated_probe"
+
+func delegatedProbeError(data map[string]any) string {
+	if details, ok := data["error"].(map[string]any); ok {
+		if msg, _ := details["message"].(string); strings.TrimSpace(msg) != "" {
+			return msg
+		}
+	}
+	return "Upstream returned a probe error"
 }
 
 // RunTestBackgroundWithPrompt is the prompt-aware variant used by the internal
 // SubPilot test endpoint. It preserves the upstream background-test flow while
 // allowing callers to override the probe prompt.
 func (s *AccountTestService) RunTestBackgroundWithPrompt(ctx context.Context, accountID int64, modelID string, prompt string, maxTokens int, reasoningEffort string) (*ScheduledTestResult, error) {
+	return s.runTestBackground(ctx, accountID, modelID, prompt, AccountTestOptions{MaxTokens: maxTokens, ReasoningEffort: reasoningEffort}, true)
+}
+
+func (s *AccountTestService) runTestBackground(ctx context.Context, accountID int64, modelID, prompt string, opts AccountTestOptions, delegated bool) (*ScheduledTestResult, error) {
 	startedAt := time.Now()
 
 	w := httptest.NewRecorder()
 	ginCtx, _ := gin.CreateTestContext(w)
 	ginCtx.Request = (&http.Request{}).WithContext(ctx)
 	ginCtx.Set(accountTestBackgroundKey, true)
+	ginCtx.Set(accountTestDelegatedProbeKey, delegated)
 
-	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, prompt, AccountTestModeDefault, AccountTestOptions{MaxTokens: maxTokens, ReasoningEffort: reasoningEffort})
+	testErr := s.TestAccountConnection(ginCtx, accountID, modelID, prompt, AccountTestModeDefault, opts)
 
 	finishedAt := time.Now()
 	body := w.Body.String()
-	responseText, errMsg := parseTestSSEOutput(body)
+	responseText, errMsg := parseAccountTestOutput(body, delegated && testErr == nil)
 
 	status := "success"
 	if testErr != nil || errMsg != "" {
@@ -3520,7 +3578,16 @@ func (s *AccountTestService) RunTestBackgroundWithPrompt(ctx context.Context, ac
 
 // parseTestSSEOutput extracts response text and error message from captured SSE output.
 func parseTestSSEOutput(body string) (responseText, errMsg string) {
+	return parseAccountTestOutput(body, false)
+}
+
+// Some admin stream parsers emit a completion at EOF even for a maintenance
+// page. Account recovery requires a successful end event and actual output.
+// Image/video probes may also emit logs or a revised prompt as text.
+func parseAccountTestOutput(body string, delegated bool) (responseText, errMsg string) {
 	var texts []string
+	var completed, image, video, audio bool
+	var expectedModel string
 	for _, line := range strings.Split(body, "\n") {
 		line = strings.TrimSpace(line)
 		if !strings.HasPrefix(line, "data: ") {
@@ -3532,14 +3599,39 @@ func parseTestSSEOutput(body string) (responseText, errMsg string) {
 			continue
 		}
 		switch event.Type {
+		case "test_start":
+			expectedModel = event.Model
+		case "test_complete":
+			completed = event.Success
+		case "image":
+			image = image || strings.TrimSpace(event.ImageURL) != "" && !strings.HasSuffix(event.ImageURL, ";base64,")
+		case "audio":
+			audio = audio || strings.TrimSpace(event.AudioURL) != ""
+		case "video":
+			video = video || strings.TrimSpace(event.VideoURL) != ""
 		case "content":
 			if event.Text != "" {
 				texts = append(texts, event.Text)
 			}
 		case "error":
 			errMsg = event.Error
+			if delegated && errMsg == "" {
+				errMsg = "Upstream returned a probe error"
+			}
 		}
 	}
 	responseText = strings.Join(texts, "")
+	if delegated && errMsg == "" {
+		switch {
+		case !completed:
+			errMsg = "Probe did not complete"
+		case (isOpenAIImageModel(expectedModel) || isImageGenerationModel(expectedModel) || isGrokImageGenerationModel(expectedModel)) && !image:
+			errMsg = "Probe returned no image"
+		case isGrokVideoGenerationModel(expectedModel) && !video:
+			errMsg = "Probe returned no video"
+		case strings.TrimSpace(responseText) == "" && !image && !video && !audio:
+			errMsg = "Probe returned no model output"
+		}
+	}
 	return
 }

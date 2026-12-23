@@ -284,7 +284,7 @@ func (s *SubscriptionService) applySubscriptionPlan(ctx context.Context, input *
 	return nil
 }
 
-func cloneSubscriptionEntitlements(values map[string]interface{}) map[string]any {
+func cloneSubscriptionEntitlements(values map[string]any) map[string]any {
 	if len(values) == 0 {
 		return map[string]any{}
 	}

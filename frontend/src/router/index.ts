@@ -191,8 +191,20 @@ const routes: RouteRecordRaw[] = [
 
   // ==================== User Routes ====================
   {
+    path: '/model-center',
+    name: 'ModelCenter',
+    component: () => import('@/views/user/ModelCenterView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '模型中心' }
+  },
+  {
     path: '/',
     redirect: '/home'
+  },
+  {
+    path: '/chat',
+    name: 'StudioChat',
+    component: () => import('@/views/user/StudioChat.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '智能体' }
   },
   {
     path: '/dashboard',
@@ -221,11 +233,11 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/images',
     name: 'ImagePlayground',
-    component: () => import('@/views/user/ImagePlaygroundView.vue'),
+    component: () => import('@/views/user/ImageWorkshopView.vue'),
     meta: {
       requiresAuth: true,
       requiresAdmin: false,
-      title: '图工坊'
+      title: '图像创作'
     }
   },
   {
@@ -242,6 +254,12 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/media-library',
+    name: 'MediaLibrary',
+    component: () => import('@/views/user/MediaLibraryView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: false, title: '素材库' }
+  },
+  {
     path: '/videos',
     name: 'VideoStudio',
     component: () => import('@/views/user/VideoStudioView.vue'),
@@ -254,22 +272,12 @@ const routes: RouteRecordRaw[] = [
   {
     path: '/ai-creation',
     name: 'AICreation',
-    component: () => import('@/views/user/AICreationView.vue'),
-    meta: {
-      requiresAuth: true,
-      requiresAdmin: false,
-      title: 'AI 创作'
-    }
+    redirect: to => to.query.section === 'video' ? '/videos' : '/images'
   },
   {
     path: '/video-workbench',
     name: 'VideoWorkbenchStarter',
-    component: () => import('@/views/user/AICreationView.vue'),
-    meta: {
-      requiresAuth: true,
-      requiresAdmin: false,
-      title: '视频创作台'
-    }
+    redirect: '/videos'
   },
   {
     path: '/videos/history',
@@ -386,15 +394,7 @@ const routes: RouteRecordRaw[] = [
   },
   {
     path: '/account-share',
-    name: 'AccountShare',
-    component: () => import('@/views/user/AccountShareView.vue'),
-    meta: {
-      requiresAuth: true,
-      requiresAdmin: false,
-      title: 'Account Plaza',
-      titleKey: 'accountShare.title',
-      descriptionKey: 'accountShare.description'
-    }
+    redirect: '/dashboard'
   },
   {
     path: '/conversations',
@@ -561,6 +561,17 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/login-ips',
+    name: 'AdminLoginIPs',
+    component: () => import('@/views/admin/LoginIPView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Login IP rules',
+      titleKey: 'nav.adminMenu.loginIPs'
+    }
+  },
+  {
     path: '/admin/audit-logs',
     name: 'AdminAuditLogs',
     component: () => import('@/views/admin/AuditLogView.vue'),
@@ -607,9 +618,45 @@ const routes: RouteRecordRaw[] = [
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'Channel Management',
+      title: 'Channel Configuration',
       titleKey: 'admin.channels.title',
       descriptionKey: 'admin.channels.description'
+    }
+  },
+  {
+    path: '/admin/dispatch',
+    name: 'AdminDispatch',
+    component: () => import('@/views/admin/PilotView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Smart dispatch', titleKey: 'nav.pilotDispatch' }
+  },
+  {
+    path: '/admin/upstreams',
+    name: 'AdminUpstreams',
+    component: () => import('@/views/admin/PilotView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Upstreams', titleKey: 'nav.pilotUpstreams' }
+  },
+  {
+    path: '/admin/operations',
+    name: 'AdminOperations',
+    component: () => import('@/views/admin/PilotView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Business insights', titleKey: 'nav.pilotProfit' }
+  },
+  {
+    path: '/admin/alerts',
+    name: 'AdminAlerts',
+    component: () => import('@/views/admin/PilotView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: 'Alert center', titleKey: 'nav.pilotAlerts' }
+  },
+  {
+    path: '/admin/price-center',
+    name: 'AdminPriceCenter',
+    component: () => import('@/views/admin/PriceCenterView.vue'),
+    meta: {
+      requiresAuth: true,
+      requiresAdmin: true,
+      title: 'Price Center',
+      titleKey: 'nav.priceCenter',
+      descriptionKey: 'admin.priceCenter.description'
     }
   },
   {
@@ -660,13 +707,19 @@ const routes: RouteRecordRaw[] = [
     }
   },
   {
+    path: '/admin/media-library',
+    name: 'AdminMediaLibrary',
+    component: () => import('@/views/admin/MediaLibraryView.vue'),
+    meta: { requiresAuth: true, requiresAdmin: true, title: '素材库与等级' }
+  },
+  {
     path: '/admin/xiao-video',
     name: 'AdminXiaoVideo',
     component: () => import('@/views/admin/XiaoVideoView.vue'),
     meta: {
       requiresAuth: true,
       requiresAdmin: true,
-      title: 'XiaoAPI Video',
+      title: 'Video Account Settings',
       titleKey: 'admin.xiaoVideo.title',
       descriptionKey: 'admin.xiaoVideo.description'
     }
@@ -966,6 +1019,10 @@ function isBackendModePublicRouteAllowed(path: string, hasPendingAuthSession: bo
 }
 
 router.beforeEach(async (to, _from, next) => {
+  if (to.path === '/admin/dispatch' && to.query.tab === 'quality') {
+    next({ path: '/admin/channels/monitor', query: { tab: 'quality' }, replace: true })
+    return
+  }
   // 开始导航加载状态
   navigationLoading.startNavigation()
 

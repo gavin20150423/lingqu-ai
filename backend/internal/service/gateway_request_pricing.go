@@ -15,10 +15,17 @@ type gatewayTokenRequestBillingGroupCtxKey struct{}
 // and freezes the downstream pricing instant for its whole lifetime. Media and
 // metadata-only handlers deliberately do not call this helper.
 func WithGatewayTokenRequestPricing(ctx context.Context) (context.Context, time.Time) {
+	return WithGatewayTokenRequestPricingAt(ctx, timezone.Now())
+}
+
+// WithGatewayTokenRequestPricingAt 使用 HTTP 入口的开始时刻，避免读请求体或排队跨越分时边界。
+func WithGatewayTokenRequestPricingAt(ctx context.Context, pricingAt time.Time) (context.Context, time.Time) {
 	if ctx == nil {
 		ctx = context.Background()
 	}
-	pricingAt := timezone.Now()
+	if pricingAt.IsZero() {
+		pricingAt = timezone.Now()
+	}
 	ctx = context.WithValue(ctx, gatewayTokenRequestPricingAtCtxKey{}, pricingAt)
 	// 调度过程中可能因 fallback/composite 路由覆盖 ctxkey.Group；计费 D 仍必须
 	// 使用认证时刻的父分组，和最终 RecordUsage 的计费归属保持一致。

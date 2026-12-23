@@ -27,6 +27,7 @@ beforeEach(() => {
 function mountView() {
   return shallowMount(ChannelStatusV1View, {
     global: { stubs: {
+      RouterLink: true,
       AppLayout: { template: '<div><slot /></div>' },
       MonitorHero: { props: ['loading'], emits: ['update:window', 'refresh'], template: `<div :data-loading="loading">
         <button class="fifteen" @click="$emit('update:window', '15d')">15d</button>
@@ -40,6 +41,40 @@ function mountView() {
 }
 
 describe('channel monitor automatic detail refresh', () => {
+  it('sorts measured availability in both directions, keeping missing data last, then restores the original order', async () => {
+    mocks.list.mockResolvedValue({ items: [null, 85, 93].map((availability_7d, id) => ({ id, availability_7d })) })
+    const wrapper = mountView()
+    await flushPromises()
+    const values = () => wrapper.findAll('output').map(node => node.text())
+    const sort = wrapper.get('.monitor-heading button')
+    await sort.trigger('click')
+    expect(values()).toEqual(['93', '85', ''])
+    await sort.trigger('click')
+    expect(values()).toEqual(['85', '93', ''])
+    await sort.trigger('click')
+    expect(values()).toEqual(['', '85', '93'])
+  })
+
+  it('bounds longer-window requests, shares the batch and stops when returning to seven days', async () => {
+    mocks.list.mockResolvedValue({ items: Array.from({ length: 20 }, (_, id) => ({ id, primary_model: 'model', availability_7d: 88 })) })
+    const pending: Array<() => void> = []
+    mocks.status.mockImplementation(() => new Promise(resolve => pending.push(() => resolve(detail(95)))))
+    const wrapper = mountView()
+    await flushPromises()
+    await wrapper.get('.fifteen').trigger('click')
+    await wrapper.get('.thirty').trigger('click')
+    expect(mocks.status).toHaveBeenCalledTimes(4)
+    pending[0]()
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(5)
+    await wrapper.get('.window-picker button').trigger('click')
+    expect(mocks.status.mock.calls[1][1].signal.aborted).toBe(true)
+    pending.forEach(resolve => resolve())
+    await flushPromises()
+    expect(mocks.status).toHaveBeenCalledTimes(5)
+    expect(wrapper.get('output').text()).toBe('88')
+  })
+
   it.each(['fifteen', 'thirty'])('refreshes the cached %s-day availability on timer ticks', async (tab) => {
     const wrapper = mountView()
     await flushPromises()

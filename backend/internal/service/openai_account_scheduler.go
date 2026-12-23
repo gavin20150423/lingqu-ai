@@ -20,6 +20,10 @@ import (
 	"golang.org/x/sync/singleflight"
 )
 
+// ErrPreviousResponseOwnerUnavailable prevents forwarding stateful continuations
+// to an unrelated key. Only a replay with complete input can start a new chain.
+var ErrPreviousResponseOwnerUnavailable = errors.New("previous_response_id owner unavailable")
+
 const (
 	openAIAccountScheduleLayerAccountShareMode = "account_share_mode"
 	openAIAccountScheduleLayerPreviousResponse = "previous_response_id"
@@ -1813,6 +1817,9 @@ func (s *defaultOpenAIAccountScheduler) isAccountRequestCompatibleReason(ctx con
 	if account == nil {
 		return false, "account_nil"
 	}
+	if !IsAccountVisibleToRequestUser(ctx, account) {
+		return false, "account_private"
+	}
 	if source, ok := CompositeRouteSourceFromContext(ctx); ok && source == CompositeRouteSourceAccount {
 		if publicModel, modelOK := RequestedPublicModelFromContext(ctx); modelOK && !CompositeAccountMeetsClaimTier(ctx, account, publicModel) {
 			return false, "account_model_not_owned"
@@ -2456,6 +2463,35 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 		effectiveExcludedIDs = make(map[int64]struct{})
 	}
 	if client := s.subPilotClient(); !SubPilotDisabledFromContext(ctx) && groupID != nil && requestedModel != "" && client != nil && client.takeoverActive(ctx) {
+		if scheduler == nil && s.checkChannelPricingRestriction(ctx, groupID, requestedModel) {
+			return nil, decision, ErrNoAvailableAccounts
+		}
+		if platform == PlatformOpenAI && strings.TrimSpace(previousResponseID) != "" && !previousResponseCanMove {
+			// Resolve and validate ownership with the same binding store, capability,
+			// concurrency and wait-plan checks as the native scheduler. Never infer a
+			// hit from a coincidental match with a Pilot recommendation.
+			owner, hit, err := s.selectLegacyAccountByPreviousResponse(ctx, groupID, previousResponseID, "", requestedModel, effectiveExcludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform)
+			if err != nil {
+				return nil, decision, err
+			}
+			if !hit {
+				return nil, decision, ErrPreviousResponseOwnerUnavailable
+			}
+			if err := client.attachPreviousResponseLease(ctx, owner, *groupID, requestedModel, sessionHash); err != nil {
+				if owner.ReleaseFunc != nil {
+					owner.ReleaseFunc()
+				}
+				return nil, decision, err
+			}
+			if sessionHash != "" && !preserveStickyBinding {
+				_ = s.bindOpenAIStickySessionDuringSelection(ctx, groupID, sessionHash, owner.Account.ID)
+			}
+			decision.Layer = openAIAccountScheduleLayerPreviousResponse
+			decision.StickyPreviousHit = true
+			decision.SelectedAccountID = owner.Account.ID
+			decision.SelectedAccountType = owner.Account.Type
+			return owner, decision, nil
+		}
 		accounts, listErr := s.listSchedulableAccounts(ctx, groupID, platform)
 		if listErr != nil {
 			return nil, decision, listErr
@@ -2473,7 +2509,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 	}
 	if scheduler == nil {
 		decision.Layer = openAIAccountScheduleLayerLoadBalance
-		if selection, hit, err := s.selectLegacyAccountByPreviousResponse(ctx, groupID, previousResponseID, sessionHash, requestedModel, excludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform); err != nil {
+		if selection, hit, err := s.selectLegacyAccountByPreviousResponse(ctx, groupID, previousResponseID, sessionHash, requestedModel, effectiveExcludedIDs, requiredTransport, requiredCapability, requiredImageCapability, requireCompact, platform); err != nil {
 			return nil, decision, err
 		} else if hit {
 			decision.Layer = openAIAccountScheduleLayerPreviousResponse
@@ -2498,7 +2534,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				RequiredCapability:      requiredCapability,
 				RequiredImageCapability: requiredImageCapability,
 				RequireCompact:          requireCompact,
-				ExcludedIDs:             excludedIDs,
+				ExcludedIDs:             effectiveExcludedIDs,
 				RequirePrivacySet:       s.openAIGroupRequiresPrivacySet(ctx, groupID),
 			})
 			if err != nil {
@@ -2528,7 +2564,7 @@ func (s *OpenAIGatewayService) selectAccountWithSchedulerOnce(
 				RequiredCapability:      requiredCapability,
 				RequiredImageCapability: requiredImageCapability,
 				RequireCompact:          requireCompact,
-				ExcludedIDs:             excludedIDs,
+				ExcludedIDs:             effectiveExcludedIDs,
 				RequirePrivacySet:       s.openAIGroupRequiresPrivacySet(ctx, groupID),
 				PreviousResponseID:      previousResponseID,
 			}, &decision)

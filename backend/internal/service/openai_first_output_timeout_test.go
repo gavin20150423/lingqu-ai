@@ -53,6 +53,32 @@ func (u *blockingOpenAIResponseHeaderUpstream) DoWithTLS(req *http.Request, _ st
 	return u.Do(req, "", 0, 0)
 }
 
+func TestOpenAIPilotHeaderTimeoutDoesNotCancelParent(t *testing.T) {
+	upstream := &blockingOpenAIResponseHeaderUpstream{canceled: make(chan struct{})}
+	svc := &OpenAIGatewayService{httpUpstream: upstream}
+	account := &Account{ID: 7, Platform: PlatformOpenAI}
+	req := httptest.NewRequest(http.MethodPost, "/v1/messages", nil)
+	ctx := WithSubPilotAttemptTimeout(req.Context(), &AccountSelectionResult{SubPilotAttemptTimeout: 20 * time.Millisecond})
+	_, err := svc.doOpenAIUpstreamWithPilot(ctx, req, "", account)
+	require.ErrorIs(t, err, context.DeadlineExceeded)
+	require.NoError(t, ctx.Err())
+	c, _ := gin.CreateTestContext(httptest.NewRecorder())
+	c.Request = req
+	var failure *UpstreamFailoverError
+	require.ErrorAs(t, svc.handleOpenAIUpstreamTransportError(ctx, c, account, err, false), &failure)
+	require.Equal(t, http.StatusGatewayTimeout, failure.StatusCode)
+}
+
+func TestOpenAIPilotWSIndependentTurnDeadline(t *testing.T) {
+	expired := time.Duration(0)
+	first := WithSubPilotAttemptTimeout(context.Background(), &AccountSelectionResult{SubPilotRemainingBudget: &expired})
+	next := WithSubPilotAttemptTimeout(WithoutSubPilotRetryDeadline(first), &AccountSelectionResult{SubPilotAttemptTimeout: 2 * time.Second})
+	require.True(t, SubPilotRetryBudgetExhausted(first))
+	bridge := withOpenAIPilotTurnLimits(first, next)
+	require.False(t, SubPilotRetryBudgetExhausted(bridge))
+	require.Equal(t, 2*time.Second, SubPilotAttemptTimeoutFromContext(bridge))
+}
+
 func TestOpenAIForwardFirstOutputTimeoutIncludesResponseHeaderWait(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	upstream := &blockingOpenAIResponseHeaderUpstream{canceled: make(chan struct{})}

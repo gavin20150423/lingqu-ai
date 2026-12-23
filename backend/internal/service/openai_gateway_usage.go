@@ -41,6 +41,7 @@ type OpenAIRecordUsageInput struct {
 	// CyberBlocked 为 true 时把该用量行标记为 cyber（request_type=cyber），计费逻辑不变。
 	CyberBlocked       bool
 	SubPilotLeaseID    string
+	SubPilotRequestID  string // Dispatch ID, independent of the upstream billing request ID.
 	SubPilotSessionKey string
 	// NativeCompactionV2 is an orthogonal semantic flag captured by the
 	// Responses handler from stream=true + compaction_trigger. It never stores
@@ -259,6 +260,14 @@ func (usage OpenAIUsage) billingUsageTokens() UsageTokens {
 func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRecordUsageInput) error {
 	if input == nil {
 		return errors.New("openai usage input is nil")
+	}
+	pilotReported := false
+	if input.SubPilotLeaseID != "" {
+		defer func() {
+			if !pilotReported {
+				s.ReleaseSubPilotLease(ctx, SubPilotFailureInput{LeaseID: input.SubPilotLeaseID, RequestID: input.SubPilotRequestID, Account: input.Account})
+			}
+		}()
 	}
 	result := input.Result
 	if result == nil {
@@ -618,6 +627,7 @@ func (s *OpenAIGatewayService) RecordUsage(ctx context.Context, input *OpenAIRec
 	// forwarding; without this callback SubPilot keeps its separate in-memory
 	// lease until the 60-second TTL and falsely reports the account as full.
 	s.reportSubPilotSuccess(ctx, usageLog, input, cost, accountRateMultiplier)
+	pilotReported = true
 
 	simpleModeKeyRateLimitOnly := simpleModeKeyRateLimitBillingEnabled(s.cfg, apiKey)
 	if s.cfg != nil && s.cfg.RunMode == config.RunModeSimple && !simpleModeKeyRateLimitOnly {

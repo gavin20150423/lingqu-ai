@@ -7,6 +7,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/logger"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"go.uber.org/zap"
 )
 
@@ -130,6 +131,12 @@ func (w *BatchImageWorker) Run(ctx context.Context) {
 }
 
 func (w *BatchImageWorker) RunOnce(ctx context.Context) error {
+	if !release.ProcessTasks.Begin() {
+		// Run() immediately polls again after a nil result.
+		sleepOrDone(ctx, time.Second)
+		return nil
+	}
+	defer release.ProcessTasks.Done()
 	if w == nil || w.queue == nil || w.processor == nil {
 		return nil
 	}
@@ -231,6 +238,10 @@ func (w *BatchImageWorker) runJobHeartbeat(ctx context.Context, batchID string, 
 }
 
 func (w *BatchImageWorker) MoveDueDelayedOnce(ctx context.Context) (int, error) {
+	if !release.ProcessTasks.Begin() {
+		return 0, nil
+	}
+	defer release.ProcessTasks.Done()
 	if w == nil || w.queue == nil {
 		return 0, nil
 	}
@@ -254,6 +265,10 @@ func (w *BatchImageWorker) RunDelayedMover(ctx context.Context) {
 }
 
 func (w *BatchImageWorker) RecoverStaleActiveOnce(ctx context.Context) (int, error) {
+	if !release.ProcessTasks.Begin() {
+		return 0, nil
+	}
+	defer release.ProcessTasks.Done()
 	if w == nil || w.queue == nil {
 		return 0, nil
 	}

@@ -49,6 +49,33 @@ const getBodyText = () => document.body.textContent ?? ''
 const getBodyButtons = () => Array.from(document.body.querySelectorAll('button'))
 
 describe('AccountActionMenu — spark shadow 按钮可见性', () => {
+  it.each([
+    ['custom_json', false], [' CTMOAI ', false], ['native', false], [undefined, false], ['openai_sora', true]
+  ] as const)('视频账号 %s 的复制入口可见性为 %s', (protocol, visible) => {
+    const account = makeAccount({
+      platform: 'xiaoapi', type: 'apikey', parent_account_id: null,
+      credentials: { video_protocol: protocol }
+    })
+    const wrapper = mount(AccountActionMenu, {
+      props: { show: true, account, anchorRect },
+      attachTo: document.body
+    })
+    expect(getBodyText().includes('admin.accounts.duplicateAccount')).toBe(visible)
+    wrapper.unmount()
+  })
+
+  it('只保留账号单次连通测试', () => {
+    const account = makeAccount({})
+    const wrapper = mount(AccountActionMenu, {
+      props: { show: true, account, anchorRect },
+      attachTo: document.body,
+    })
+    expect(getBodyText()).not.toContain('admin.scheduledTests')
+    getBodyButtons().find(button => button.textContent?.includes('admin.accounts.testConnection'))!.click()
+    expect(wrapper.emitted('test')?.[0]).toEqual([account])
+    wrapper.unmount()
+  })
+
   it('普通账号显示「复制账号」按钮', () => {
     const account = makeAccount({ platform: 'anthropic', type: 'apikey', parent_account_id: null })
     const wrapper = mount(AccountActionMenu, {

@@ -1631,10 +1631,33 @@ func (s *OpenAIGatewayService) selectAccountWithLoadAwareness(ctx context.Contex
 }
 
 func (s *OpenAIGatewayService) listSchedulableAccounts(ctx context.Context, groupID *int64, platform string) ([]Account, error) {
+	var accounts []Account
+	var err error
 	if openAICompositePoolActive(ctx) {
-		return s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+		accounts, err = s.listSchedulableAccountsForCompositePool(ctx, groupID, CompositeCandidatePlatformsFromContext(ctx))
+	} else {
+		accounts, err = s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
 	}
-	return s.listSchedulableAccountsSinglePlatform(ctx, groupID, platform)
+	if err != nil {
+		return nil, err
+	}
+	// Keep the snapshot slices immutable. Allocate only if a candidate is denied.
+	var visible []Account
+	for i := range accounts {
+		account := &accounts[i]
+		if !IsAccountVisibleToRequestUser(ctx, account) || !pilotAccountClientAllowed(ctx, s.cfg, groupID, account) {
+			if visible == nil {
+				visible = make([]Account, i, len(accounts)-1)
+				copy(visible, accounts[:i])
+			}
+		} else if visible != nil {
+			visible = append(visible, *account)
+		}
+	}
+	if visible != nil {
+		return visible, nil
+	}
+	return accounts, nil
 }
 
 // listSchedulableAccountsForCompositePool 逐候选 platform 读取既有单平台桶并把
@@ -1799,7 +1822,7 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDB(ctx context.Co
 }
 
 func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ctx context.Context, account *Account, groupID *int64, platform string, requestedModel string, requireCompact bool, requiredCapability OpenAIEndpointCapability) *Account {
-	if account == nil {
+	if account == nil || !IsAccountVisibleToRequestUser(ctx, account) || !pilotAccountClientAllowed(ctx, s.cfg, groupID, account) {
 		return nil
 	}
 	platform = NormalizeOpenAICompatiblePlatform(platform)
@@ -1823,7 +1846,7 @@ func (s *OpenAIGatewayService) recheckSelectedOpenAIAccountFromDBBeforeProfit(ct
 	}
 
 	latest, err := s.accountRepo.GetByID(ctx, account.ID)
-	if err != nil || latest == nil {
+	if err != nil || latest == nil || !IsAccountVisibleToRequestUser(ctx, latest) {
 		return nil
 	}
 	if !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
@@ -1879,16 +1902,11 @@ func (s *OpenAIGatewayService) RevalidateSelectedOpenAIAccountForDispatch(ctx co
 		return nil, fmt.Errorf("revalidate selected OpenAI account: %w", err)
 	}
 	platform := normalizeOpenAICompatiblePlatform(requirements.RequiredPlatform)
-	if latest == nil || latest.ID != account.ID {
+	if latest == nil || latest.ID != account.ID || !pilotAccountClientAllowed(ctx, s.cfg, groupID, latest) {
 		return nil, ErrNoAvailableAccounts
 	}
 	if requirements.SubPilotLastResort {
-		if !isSubPilotHardEligibleAccount(latest) || latest.Platform != platform || !latest.IsOpenAICompatible() ||
-			(requirements.RequestedModel != "" && !latest.IsModelSupported(requirements.RequestedModel)) ||
-			(requirements.RequireCompact && (!latest.IsOpenAI() || openAICompactSupportTier(latest) == 0)) ||
-			!parentHealthyForShadow(latest, s.parentAccountLookup(ctx)) ||
-			!s.isOpenAIAccountTransportCompatible(latest, requirements.RequiredTransport) ||
-			!accountSupportsOpenAICapabilities(latest, requirements.RequiredEndpointCapability, requirements.RequiredImageCapability) {
+		if !s.subPilotOpenAILastResortEligible(ctx, latest, groupID, platform, requirements.RequestedModel, requirements.RequireCompact, requirements.RequiredEndpointCapability, requirements.RequiredTransport, requirements.RequiredImageCapability) {
 			return nil, ErrNoAvailableAccounts
 		}
 	} else if !isOpenAICompatibleAccountEligibleForRequest(ctx, latest, platform, requirements.RequestedModel, requirements.RequireCompact, requirements.RequiredEndpointCapability) ||
@@ -1902,7 +1920,9 @@ func (s *OpenAIGatewayService) RevalidateSelectedOpenAIAccountForDispatch(ctx co
 	if isModeGroup {
 		return latest, nil
 	}
-	if !IsAccountVisibleToRequestUser(ctx, latest) || !s.openAIAccountMatchesSchedulingGroup(latest, groupID) {
+	if !IsAccountVisibleToRequestUser(ctx, latest) || !s.openAIAccountMatchesSchedulingGroup(latest, groupID) ||
+		(s.openAIGroupRequiresPrivacySet(ctx, groupID) && !latest.IsPrivacySet()) ||
+		(s.needsUpstreamChannelRestrictionCheck(ctx, groupID) && s.isUpstreamModelRestrictedByChannel(ctx, *groupID, latest, requirements.RequestedModel, requirements.RequireCompact)) {
 		return nil, ErrNoAvailableAccounts
 	}
 	return latest, nil
@@ -1928,7 +1948,7 @@ func (s *OpenAIGatewayService) getSchedulableAccount(ctx context.Context, accoun
 	if err != nil || account == nil {
 		return account, err
 	}
-	if s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, account) {
+	if !IsAccountVisibleToRequestUser(ctx, account) || s.isOpenAIAccountBlockedBySchedulingThreshold(ctx, account) {
 		return nil, nil
 	}
 	// Legacy sticky (advanced scheduler off) must still free-gate Grok OAuth.

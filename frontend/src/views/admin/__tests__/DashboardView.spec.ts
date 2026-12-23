@@ -91,6 +91,20 @@ const createDashboardStats = (): DashboardStats => ({
 })
 
 describe('admin DashboardView', () => {
+  const mountOverview = () => mount(DashboardView, {
+    global: {
+      stubs: {
+        AppLayout: { template: '<div><slot /></div>' },
+        LoadingSpinner: true,
+        Icon: true,
+        DateRangePicker: true,
+        ModelDistributionChart: true,
+        TokenUsageTrend: true,
+        Line: true
+      }
+    }
+  })
+
   beforeEach(() => {
     setActivePinia(createPinia())
 
@@ -117,6 +131,51 @@ describe('admin DashboardView', () => {
       start_date: '',
       end_date: ''
     })
+  })
+
+  it('separates billed amounts, account costs and overlapping account states', async () => {
+    getSnapshotV2.mockResolvedValue({
+      stats: {
+        ...createDashboardStats(),
+        stats_updated_at: '1970-01-01T00:00:00Z',
+        stats_stale: true,
+        today_actual_cost: 21.57,
+        today_account_cost: 8.43,
+        normal_accounts: 15,
+        total_accounts: 16,
+        ratelimit_accounts: 6,
+        overload_accounts: 2,
+        error_accounts: 1
+      }
+    })
+    const wrapper = mountOverview()
+    await flushPromises()
+    expect(wrapper.get('.figures').text()).toContain('$21.57')
+    expect(wrapper.get('.figures').text()).toContain('$8.43')
+    expect(wrapper.get('.account-link').text()).toContain('15 / 16')
+    expect(wrapper.get('.resource-row .danger b').text()).toBe('1')
+    expect(wrapper.findAll('.resource-row .warning b').map(node => node.text())).toEqual(['6', '2'])
+    expect(wrapper.get('.freshness.warning').exists()).toBe(true)
+    expect(wrapper.find('.freshness:not(.warning)').exists()).toBe(false)
+  })
+
+  it('lets the admin recover when a snapshot has no stats, and keeps the summary when changing granularity', async () => {
+    const error = vi.spyOn(console, 'error').mockImplementation(() => {})
+    try {
+      getSnapshotV2.mockResolvedValueOnce({})
+      const wrapper = mountOverview()
+      await flushPromises()
+      expect(wrapper.find('.figures').exists()).toBe(false)
+      await wrapper.get('[role="alert"] button').trigger('click')
+      await flushPromises()
+      expect(wrapper.find('.figures').exists()).toBe(true)
+      await wrapper.findAll('.range-controls .segmented button')[1].trigger('click')
+      await flushPromises()
+      expect(getSnapshotV2).toHaveBeenLastCalledWith(expect.objectContaining({ granularity: 'day', include_stats: false }))
+      expect(wrapper.find('.figures').exists()).toBe(true)
+    } finally {
+      error.mockRestore()
+    }
   })
 
   it('switches metrics and ignores a stale tokens response', async () => {

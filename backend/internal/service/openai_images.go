@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"net/textproto"
 	"os"
+	"regexp"
 	"strconv"
 	"strings"
 	"sync/atomic"
@@ -652,8 +653,16 @@ func isGeminiCompatibleImageModel(model string) bool {
 		(strings.HasSuffix(model, "-image") || strings.Contains(model, "-image-"))
 }
 
+// These models use the compatible Images endpoint on API-key channels. They
+// must never be normalized into GPT image tools or sent to OAuth accounts.
+var compatibleImageIDs = regexp.MustCompile(`^(?:(?:doubao-)?seedream-(?:3[.-]0-t2i|4[.-][05]|5[.-]0(?:-(?:lite|pro|flash))?|5[.-]5)(?:-[0-9]{6})?|qwen-image-(?:2\.1-(?:pro|turbo)|3\.0(?:-pro)?))$`)
+
+func isAPIKeyOnlyImageModel(model string) bool {
+	return isGeminiCompatibleImageModel(model) || compatibleImageIDs.MatchString(strings.ToLower(strings.TrimSpace(model)))
+}
+
 func validateCompatibleImagesModel(model string) error {
-	if isGeminiCompatibleImageModel(model) {
+	if isAPIKeyOnlyImageModel(model) {
 		return nil
 	}
 	return validateOpenAIImagesModel(model)
@@ -662,7 +671,7 @@ func validateCompatibleImagesModel(model string) error {
 // RequiredCapabilityForModel also applies the API-key-only fence when channel
 // mapping introduces a compatible provider model after request parsing.
 func (req *OpenAIImagesRequest) RequiredCapabilityForModel(model string) OpenAIImagesCapability {
-	if isGeminiCompatibleImageModel(model) {
+	if isAPIKeyOnlyImageModel(model) {
 		return OpenAIImagesCapabilityAPIKey
 	}
 	return req.RequiredCapability
@@ -684,7 +693,7 @@ func classifyOpenAIImagesCapability(req *OpenAIImagesRequest) OpenAIImagesCapabi
 	if req == nil {
 		return OpenAIImagesCapabilityNative
 	}
-	if isGeminiCompatibleImageModel(req.Model) {
+	if isAPIKeyOnlyImageModel(req.Model) {
 		return OpenAIImagesCapabilityAPIKey
 	}
 	if req.ExplicitModel || req.ExplicitSize {

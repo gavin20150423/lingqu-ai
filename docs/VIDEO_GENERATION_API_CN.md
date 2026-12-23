@@ -57,7 +57,7 @@ video_api:
 1. 在 **视频账号配置** 页面新增一个第三方视频上游账号；
 2. 在 **分组管理** 页面创建视频平台分组，并保持分组为启用状态；
 3. 将上游账号绑定到该分组；
-4. 在账号配置中填写模型映射和视频销售价格；
+4. 在账号配置中填写模型映射、规格和采购成本，再到“统一售价”页为需要开放的规格定价。
 5. 创建或选择一个 API Key，将它绑定到该视频分组；
 6. 使用该 API Key 调用 `GET /v1/models`，确认模型列表和分辨率已经出现。
 
@@ -108,11 +108,11 @@ AIStartLab 兼容协议的能力边界：
 - 下游继续使用本文档的统一创建、查询、列表和下载接口；Gavin2API 会转换创建字段及 `queued` / `in_progress` 状态；
 - AIStartLab 只接受公网可访问的 HTTP(S) 素材 URL，不支持 Gavin2API 将二进制素材上传到该上游；当分组内只有此类账号时，`POST /v1/videos/uploads` 返回 `422 VIDEO_UPLOAD_UNSUPPORTED`；
 - AIStartLab 兼容接口没有取消端点，`DELETE /v1/videos/jobs/{job_id}` 返回 `409 VIDEO_JOB_NOT_CANCELABLE`；
-- AIStartLab 兼容接口不返回上游积分消耗；下游扣费仍严格按本页面配置的销售价格计算。
+- 用户按统一售价计费，金额与账号积分消耗无关。
 
 ### 1.4 模型映射配置
 
-模型映射位于同一账号页面的“模型映射与销售价格”区域，用于把下游看到的公开模型名映射到供应商实际模型名：
+在账号的“模型与采购成本”区域配置公开模型名到供应商实际模型名的映射。
 
 ```json
 {
@@ -132,50 +132,46 @@ AIStartLab 兼容协议的能力边界：
 - 对外模型不能重复映射；
 - 下游应使用 `/v1/models` 返回的对外模型名，而不是凭猜测使用供应商内部模型名。
 
-### 1.5 视频销售价格配置
+### 1.5 渠道采购成本与统一售价
 
-价格也位于账号页面的“模型映射与销售价格”区域，每条规则对应一个“公开模型 + 分辨率”。至少配置一条有效规则，否则该账号不会出现在可用视频模型中。
+在“视频账号配置”中先为账号添加公开模型与规格。账号的 `video_pricing` 保存可用规格、默认秒数、默认分辨率和可选采购成本。同一模型配置多个分辨率时，选择一个默认分辨率。省略 `cost_per_unit` 表示成本未知，填入 0 表示零成本。旧账号的 `price_per_second`、`audio_price_per_second` 属于历史售价字段，请勿用作采购成本。
 
-| 页面字段 | 类型/范围 | 计费含义 |
-|---|---|---|
-| 对外模型 | string，非空，最长 128 | 下游请求的 `model` |
-| 分辨率 | string，非空，最长 64 | 例如 `480p`、`720p`、`1080p` |
-| 每秒售价 | number，`>= 0` | 无音轨时每秒金额 |
-| 音频每秒附加价 | number，`>= 0` | `audio: true` 时额外加到每秒单价 |
-| 默认秒数 | 整数，页面要求 `1-3600` | 下游省略 `duration` 时使用 |
-| 默认 | 每个模型最多一个 | 下游省略 `resolution` 时选择该规则 |
-
-平台计算公式：
-
-```text
-任务金额 = duration × (price_per_second + (audio ? audio_price_per_second : 0))
-```
-
-同一模型配置多个分辨率时，必须且只能选择一个“默认”分辨率。同一“公开模型 + 分辨率”不能重复定价。价格可以配置为 `0`，表示该规格不向下游收费，但仍会执行供应商账号和余额相关流程。
-
-页面保存的账号凭据结构等价于：
+以下为账号内一条规格的示例。
 
 ```json
 {
-  "base_url": "https://provider.example.com/v1",
-  "api_key": "provider-secret",
-  "model_mapping": {
-    "video-standard": "seedance-2.0"
-  },
-  "video_pricing": [
-    {
-      "model": "video-standard",
-      "resolution": "720p",
-      "price_per_second": 0.10,
-      "audio_price_per_second": 0.02,
-      "default_resolution": true,
-      "default_duration": 5
-    }
-  ]
+  "model": "video-standard",
+  "resolution": "720p",
+  "billing_unit": "per_second",
+  "cost_per_unit": 0.08,
+  "default_resolution": true,
+  "default_duration": 5
 }
 ```
 
-不要把上面的 `api_key` 写入文档、代码仓库或前端。示例中的凭据仅用于说明字段名称。
+在“统一售价”页按公开模型和分辨率配置美元售价。可从当前账号列表页的待定价规格补充售价，也可以直接创建新规格。同一公开模型和规格的设置对所有分组生效。未定价或删除售价的规格无法创建新任务。明确设置单价为 0 时可以免费生成。
+
+| 统一售价字段 | 取值 | 作用 |
+|---|---|---|
+| `model` | 1–128 个字符 | 公开模型 ID |
+| `resolution` | 1–32 个字符 | 规格，例如 `720p` |
+| `billing_unit` | `per_second` 或 `per_request` | 用户按秒或按次付费 |
+| `unit_price` | 大于等于 0 的美元金额 | 用户单价 |
+| `reference_video_multiplier` | 大于等于 1 | 使用参考视频时乘一次的售价倍率 |
+
+模型 ID 和规格去除首尾空白后区分大小写，均不能包含控制字符。单价和倍率小于 10¹²，最多 8 位小数。账号中的计费方式、采购成本和参考视频成本倍率仅用于内部调度，用户按统一售价计费。
+
+以下为一条对应的统一售价。按每秒 0.15 美元，5 秒订单的总价为 0.75 美元，使用参考视频时为 1.125 美元。
+
+```json
+{
+  "model": "video-standard",
+  "resolution": "720p",
+  "billing_unit": "per_second",
+  "unit_price": 0.15,
+  "reference_video_multiplier": 1.5
+}
+```
 
 ### 1.6 分组配置页面
 
@@ -186,11 +182,11 @@ AIStartLab 兼容协议的能力边界：
 | 平台 | 选择视频平台对应的“第三方 API”选项；不要选择 Grok 原生视频分组 |
 | 状态 | `active` |
 | 订阅类型 | 按你的套餐策略选择 `standard` 或 `subscription` |
-| 费率倍率 | 通常从 `1.0` 开始；这是分组通用倍率，第三方异步视频的核心售价仍以账号价格规则为基础 |
+| 费率倍率 | 通用分组费率。统一异步视频按公开模型和分辨率的统一售价计费 |
 | 专属分组 | 需要限制用户范围时开启，并给目标用户授权 |
 | 日/周/月额度 | 按业务需要设置美元额度；留空表示不限制该维度 |
 
-第三方异步视频的核心售价配置在“视频账号配置”页面，不依赖分组页面中仅针对 Grok 原生视频的 480p/720p/1080p 价格输入框。不要把两套计费配置混用。
+第三方异步视频在“视频账号配置”下的“统一售价”页定价。分组中的 480p、720p、1080p 定价字段用于 Grok 原生视频。
 
 ### 1.7 API Key 和用户授权
 
@@ -211,7 +207,7 @@ API Key 必须绑定到上一步创建的启用分组：
 [ ] 至少一个 active 的第三方视频上游账号
 [ ] 上游账号有有效 base_url 和 api_key
 [ ] 上游账号已绑定 active 视频分组
-[ ] 每个公开模型至少一条售价规则
+[ ] 每个开放的公开模型与分辨率都有统一售价
 [ ] 多分辨率模型恰好一个默认分辨率
 [ ] 下游 API Key 已绑定该视频分组且有余额
 [ ] GET /v1/models 返回预期模型
@@ -278,7 +274,7 @@ BASE_URL=https://api.gavinteam.online
 
 ## 5. 查询可用模型
 
-不同 API Key 可能被分配到不同分组、账号和定价规则。下游必须以接口实时返回为准，不要把模型列表写死。
+不同 API Key 的可用模型和规格可能不同。同一公开模型和分辨率使用统一售价。请动态读取模型列表。
 
 ### 请求
 
@@ -321,13 +317,15 @@ curl -sS "${BASE_URL}/v1/models" \
 | `default_resolution` | string | 省略 `resolution` 时使用的默认值 |
 | `default_duration` | integer | 省略 `duration` 时使用的默认秒数 |
 | `default_aspect_ratio` | string | 省略 `aspect_ratio` 时使用的默认比例 |
-| `durations` | integer[] | 当前模型支持的可选时长；管理员价格配置仍决定可结算的默认时长 |
+| `durations` | integer[] | 当前模型支持的可选时长 |
+| `price_offers` | object[] | 规格限制和统一售价，按时长、画幅、首尾帧及参考素材筛选 |
+| `pricing_variants` | object[] | 各分辨率的统一单价、计费方式和参考视频倍率 |
 | `aspect_ratios` | string[] | 当前模型支持的画面比例 |
 | `supports_guidances` | boolean | 是否支持 `guidances` 参考媒体结构 |
 | `max_references` | object | 图片、视频、音频参考素材的上限；以 `/v1/models` 返回为准 |
 | `supports_audio` | boolean | 是否支持生成音轨 |
 
-模型接口不返回最终任务价格。任务价格在任务创建后通过 `amount` 和 `currency` 返回。
+同一规格有多个匹配项时只计一次。请按第 12 节的公式计算总价，创建后通过 `amount` 和 `currency` 核对金额。
 
 ## 6. 上传素材
 
@@ -405,7 +403,8 @@ Idempotency-Key: YOUR_UNIQUE_OPERATION_KEY
 |---|---|---|---|
 | `model` | string | 是 | `/v1/models` 返回的模型 `id` |
 | `prompt` | string | 是 | 视频内容、动作、场景、镜头和风格描述；不能为空 |
-| `resolution` | string | 否 | 例如 `480p`、`720p`；省略时使用平台定价配置的默认值 |
+| `resolution` | string | 否 | 例如 `480p`、`720p`。建议显式使用模型返回的规格 |
+| `max_amount` | number | 否 | 本次新任务的美元总价上限，允许为 0。超出时返回 `409 VIDEO_PRICE_CHANGED` |
 | `duration` | integer | 否 | 正整数秒；省略时使用平台默认值 |
 | `aspect_ratio` | string | 否 | 例如 `16:9`、`9:16`、`1:1` |
 | `audio` | boolean | 否 | 是否让模型生成音轨，默认 `false`；不能传字符串或 `null` |
@@ -781,17 +780,17 @@ URL.revokeObjectURL(objectUrl)
 
 统一异步任务 API 的计费流程：
 
-1. 创建任务前，平台根据最终解析的模型、分辨率、时长、音轨开关和分组定价计算金额；
+1. 按公开模型和分辨率的统一售价计算总价。按秒计费的基础金额为 `unit_price × duration`，按次计费的基础金额为 `unit_price`。使用参考视频时乘以该规格的 `reference_video_multiplier` 一次，最后将总价四舍五入到小数点后 8 位。如果新任务总价超过 `max_amount`，平台会在冻结前返回 `409 VIDEO_PRICE_CHANGED`。
 2. 余额不足时返回 `402 INSUFFICIENT_BALANCE`，不会向上游创建任务；
 3. 创建时预冻结任务金额；
 4. `completed` 时捕获金额；
 5. `failed` 或 `canceled` 时释放冻结金额；
-6. 任务响应的 `amount`、`currency` 是对下游的计费结果，不是上游供应商成本。
+6. 按任务响应的 `amount`、`currency` 和 `settlement_status` 核对结算结果。
 
 关键行为：
 
 - 相同 API Key、相同幂等键、相同请求会返回原任务，不重复创建和扣费；
-- 相同幂等键但请求内容不同会返回 `409`；
+- 仅调整 `max_amount` 可复用原幂等键，已有任务沿用原预留金额。使用相同幂等键但修改生成参数会返回 `409 IDEMPOTENCY_KEY_CONFLICT`。
 - 首次请求在“已发送上游但响应丢失”的不确定状态下，平台保留幂等记录；下游必须用相同请求体和幂等键重试；
 - 并发提交同一幂等请求时，可能短暂返回 `503 VIDEO_REQUEST_IN_PROGRESS`，应稍后用相同请求重试；
 - 不要因为客户端超时就改用新幂等键，否则可能生成两个视频并产生两笔费用。
@@ -824,6 +823,7 @@ URL.revokeObjectURL(objectUrl)
 | `403` | `VIDEO_GENERATION_DISABLED` | 当前 Key 未开通统一视频分组 | 否，联系平台方 |
 | `404` | `VIDEO_RESOURCE_NOT_FOUND` | 资源不存在、Key 不匹配或成品尚不可下载 | 否，先核对任务状态和 Key |
 | `409` | `IDEMPOTENCY_KEY_CONFLICT` | 同一幂等键对应了不同请求 | 否，更正业务逻辑 |
+| `409` | `VIDEO_PRICE_CHANGED` | 新任务超过总价上限 | 否，刷新模型并重新确认价格 |
 | `409` | `VIDEO_JOB_NOT_CANCELABLE` | 当前状态不允许取消 | 否，刷新任务状态 |
 | `422` | `VIDEO_MODEL_INVALID` | 模型不支持 | 否，刷新模型列表 |
 | `422` | `VIDEO_PROMPT_INVALID` | 提示词不符合模型要求 | 否，修正提示词 |

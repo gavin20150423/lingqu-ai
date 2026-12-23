@@ -134,6 +134,42 @@ func TestAccountStatsReasoningPricingRoundTrip(t *testing.T) {
 	require.JSONEq(t, `{}`, stored)
 }
 
+func TestAccountStatsTimePricingRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	schedule := &service.ChannelTimePricing{
+		Timezone: "Asia/Shanghai", WeekdaysOnly: true,
+		Periods: []service.ChannelTimePricingPeriod{{StartTime: "09:00:00", EndTime: "12:00:00", Multiplier: 1.25}},
+	}
+	input, tierInput := 1e-6, 2e-6
+	channel := &service.Channel{AccountStatsPricingRules: []service.AccountStatsPricingRule{{
+		Name: "account pricing", AccountIDs: []int64{10},
+		Pricing: []service.ChannelModelPricing{{
+			Platform: service.PlatformOpenAI, Models: []string{"model"}, InputPrice: &input, TimePricing: schedule,
+			Intervals: []service.PricingInterval{{MinTokens: 100, InputPrice: &tierInput}},
+		}},
+	}}}
+	repo := newReasoningPricingIntegrationChannel(t, channel)
+	loaded, err := repo.GetByID(ctx, channel.ID)
+	require.NoError(t, err)
+	require.Len(t, loaded.AccountStatsPricingRules, 1)
+	rule := &loaded.AccountStatsPricingRules[0]
+	require.Empty(t, rule.GroupIDs)
+	require.Len(t, rule.Pricing, 1)
+	require.Equal(t, schedule, rule.Pricing[0].TimePricing)
+	require.Len(t, rule.Pricing[0].Intervals, 1)
+	require.Equal(t, &tierInput, rule.Pricing[0].Intervals[0].InputPrice)
+
+	rule.GroupIDs, rule.AccountIDs = []int64{20}, nil
+	rule.Pricing[0].TimePricing = nil
+	require.NoError(t, repo.Update(ctx, loaded))
+	batch, err := repo.batchLoadAccountStatsPricingRules(ctx, []int64{channel.ID})
+	require.NoError(t, err)
+	require.Len(t, batch[channel.ID], 1)
+	require.Empty(t, batch[channel.ID][0].AccountIDs)
+	require.Len(t, batch[channel.ID][0].Pricing, 1)
+	require.Nil(t, batch[channel.ID][0].Pricing[0].TimePricing)
+}
+
 func TestGroupReasoningPricingRoundTripAndBilling(t *testing.T) {
 	ctx := context.Background()
 	tx := testEntTx(t)

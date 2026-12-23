@@ -140,8 +140,10 @@ const (
 	// accounts use 1.5 automatically when this value is omitted.
 	XiaoVideoReferenceVideoMultiplierCredentialKey = "reference_video_multiplier"
 
-	XiaoVideoProtocolNative     = "native"
 	XiaoVideoProtocolOpenAISora = "openai_sora"
+
+	// Read-only protocol IDs for jobs created before these integrations were retired.
+	XiaoVideoProtocolNative     = "native"
 	XiaoVideoProtocolCustomJSON = "custom_json"
 	XiaoVideoProtocolCTMOAI     = "ctmoai"
 )
@@ -152,14 +154,32 @@ func (a *Account) XiaoVideoProtocol() string {
 	if a == nil {
 		return XiaoVideoProtocolNative
 	}
-	switch strings.ToLower(strings.TrimSpace(a.GetCredential(XiaoVideoProtocolCredentialKey))) {
+	raw, exists := a.Credentials[XiaoVideoProtocolCredentialKey]
+	value, ok := raw.(string)
+	if exists && !ok {
+		return ""
+	}
+	protocol := strings.ToLower(strings.TrimSpace(value))
+	switch protocol {
 	case "", XiaoVideoProtocolNative:
+		if a.Credentials[XiaoVideoAdapterCredentialKey] != nil {
+			return ""
+		}
 		return XiaoVideoProtocolNative
 	case XiaoVideoProtocolOpenAISora, XiaoVideoProtocolCustomJSON, XiaoVideoProtocolCTMOAI:
-		return strings.ToLower(strings.TrimSpace(a.GetCredential(XiaoVideoProtocolCredentialKey)))
+		return protocol
 	default:
 		return ""
 	}
+}
+
+// acceptsNewVideoJobs is shared by account writes, catalog discovery and scheduling.
+// Historical jobs resolve their original adapter by account ID independently.
+func (a *Account) acceptsNewVideoJobs() bool {
+	if a == nil || a.Credentials[XiaoVideoAdapterCredentialKey] != nil {
+		return false
+	}
+	return a.XiaoVideoProtocol() == XiaoVideoProtocolOpenAISora
 }
 
 // XiaoVideoMarkupMultiplier returns the account-level selling multiplier used
@@ -221,12 +241,14 @@ func (a *Account) XiaoVideoReferenceVideoMultiplier() float64 {
 	return 1.0
 }
 
-// XiaoVideoPricingRule is one downstream selling-price rule. Model names are
+// XiaoVideoPricingRule describes a channel capability and its optional cost. Model names are
 // public names; account model_mapping is applied only when forwarding upstream.
 type XiaoVideoPricingRule struct {
-	Model               string  `json:"model"`
-	Resolution          string  `json:"resolution"`
-	BillingUnit         string  `json:"billing_unit,omitempty"`
+	Model       string   `json:"model"`
+	Resolution  string   `json:"resolution"`
+	BillingUnit string   `json:"billing_unit,omitempty"`
+	CostPerUnit *float64 `json:"cost_per_unit,omitempty"`
+	// Retained for existing credential records only. Sales use VideoTariff.
 	PricePerSecond      float64 `json:"price_per_second"`
 	AudioPricePerSecond float64 `json:"audio_price_per_second,omitempty"`
 	DefaultResolution   bool    `json:"default_resolution,omitempty"`
@@ -361,6 +383,9 @@ func (a *Account) XiaoVideoPricingRules() ([]XiaoVideoPricingRule, error) {
 		if rule.Resolution == "" || len(rule.Resolution) > 64 {
 			return nil, fmt.Errorf("xiaoapi video pricing rule %d has an invalid resolution", i+1)
 		}
+		if cost := rule.CostPerUnit; cost != nil && (*cost < 0 || math.IsNaN(*cost) || math.IsInf(*cost, 0)) {
+			return nil, fmt.Errorf("video rule %d has an invalid cost_per_unit", i+1)
+		}
 		if rule.PricePerSecond < 0 || math.IsNaN(rule.PricePerSecond) || math.IsInf(rule.PricePerSecond, 0) {
 			return nil, fmt.Errorf("xiaoapi video pricing rule %d has an invalid price_per_second", i+1)
 		}
@@ -385,14 +410,12 @@ func (a *Account) XiaoVideoPricingRules() ([]XiaoVideoPricingRule, error) {
 	return rules, nil
 }
 
-// XiaoVideoPrice resolves omitted defaults and returns the exact downstream
-// amount to freeze and eventually capture. A configured zero price is valid.
+// Deprecated: legacy price reader. Only VideoTariff determines user charges.
 func (a *Account) XiaoVideoPrice(model, resolution string, duration int, audio bool) (float64, string, int, bool) {
 	return a.XiaoVideoPriceWithReferenceVideo(model, resolution, duration, audio, false)
 }
 
-// XiaoVideoPriceWithReferenceVideo resolves the downstream amount, including
-// the provider surcharge for a reference-video request when applicable.
+// Deprecated: for compatibility with legacy account records only.
 func (a *Account) XiaoVideoPriceWithReferenceVideo(model, resolution string, duration int, audio, referenceVideo bool) (float64, string, int, bool) {
 	rules, err := a.XiaoVideoPricingRules()
 	if err != nil {
@@ -515,7 +538,7 @@ func (a *Account) IsSchedulableIgnoringCooldowns() bool {
 	if a.AutoPauseOnExpired && a.ExpiresAt != nil && !now.Before(*a.ExpiresAt) {
 		return false
 	}
-	if a.IsAPIKeyOrBedrock() && a.IsQuotaExceeded() {
+	if a.SupportsAccountQuota() && a.IsQuotaExceeded() {
 		return false
 	}
 	return true

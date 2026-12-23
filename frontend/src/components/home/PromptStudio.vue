@@ -1,7 +1,7 @@
 <template>
   <section class="exhibit studio" :aria-label="en ? 'Behind the art' : '创作拆解'"
            :inert="!active" :aria-hidden="!active">
-    <img :key="work.id" :src="artwork(index)" alt="" class="ambient" />
+    <PublicImage :key="work.id" :src="artwork(index)" alt="" class="ambient" />
     <div class="studio-layout">
       <div class="work-title" aria-live="polite">
         <div class="art-meta">{{ en ? 'Behind the art' : '创作拆解' }} / {{ work.kind[lang] }}</div>
@@ -11,7 +11,7 @@
         <div class="compare" :class="{ reveal: active && !interacted }" :style="{ '--split': split + '%' }"
              @pointerdown="start" @pointermove="scrub" @pointerup="finish" @pointercancel="drag = undefined">
           <div :key="work.id" class="image-layer">
-            <img ref="preview" :src="artwork(index)" :alt="work.title[lang]" draggable="false" @load="trace" />
+            <PublicImage :src="artwork(index)" :alt="work.title[lang]" draggable="false" @load="trace" />
             <canvas ref="drawing" aria-hidden="true" />
           </div>
           <span class="label before" :class="{ faded: split < 20 }">{{ en ? 'Outline' : '线稿' }}</span>
@@ -24,7 +24,7 @@
         <div class="film">
           <button v-for="(item, i) in works" :key="item.id" type="button" :aria-label="item.title[lang]"
                   :aria-current="index === i ? 'true' : undefined" @click="emit('select', i)">
-            <img :src="artwork(i)" draggable="false" alt="" />
+            <PublicImage :src="artwork(i)" draggable="false" alt="" />
           </button>
           <span class="drag-tip">
             <svg viewBox="0 0 24 20" fill="none" stroke="currentColor" aria-hidden="true">
@@ -44,7 +44,7 @@
         <p :key="work.id">{{ work.prompt[lang] }}</p>
         <router-link class="cta" :to="authenticated ? '/images' : '/login?redirect=/images'"
                      :aria-haspopup="authenticated ? undefined : 'dialog'" @click.capture="emit('login', $event)">
-          {{ en ? 'Open image studio' : '进入图工坊' }} <Icon name="arrowRight" size="sm" />
+          {{ en ? 'Open image studio' : '进入图像创作' }} <Icon name="arrowRight" size="sm" />
         </router-link>
       </div>
     </div>
@@ -57,6 +57,7 @@ import Icon from '@/components/icons/Icon.vue'
 import { useClipboard } from '@/composables/useClipboard'
 import { works, artwork } from './works'
 import { traceArtwork } from './sketch'
+import PublicImage from '@/components/common/PublicImage.vue'
 
 const props = defineProps<{ active: boolean, en: boolean, index: number, authenticated: boolean }>()
 const emit = defineEmits<{ select: [index: number], login: [event: MouseEvent] }>()
@@ -66,7 +67,6 @@ const work = computed(() => works[props.index])
 const drawing = ref<HTMLCanvasElement>()
 const split = ref(37)
 const interacted = ref(false)
-const preview = ref<HTMLImageElement>()
 watch(() => props.active, trace, { flush: 'post' })
 watch(() => props.index, () => { interacted.value = true })
 let drag: { id: number, x: number, y: number, axis?: 'x' | 'y' } | undefined
@@ -99,7 +99,8 @@ function finish(event: PointerEvent) {
 
 function trace() {
   // Defer the edge map while the visitor browses the gallery.
-  const image = preview.value, canvas = drawing.value
+  const canvas = drawing.value
+  const image = canvas?.parentElement?.querySelector('img')
   if (!props.active || !image?.naturalWidth || !canvas || canvas.dataset.ready) return
   traceArtwork(canvas, image)
   canvas.dataset.ready = 'true'

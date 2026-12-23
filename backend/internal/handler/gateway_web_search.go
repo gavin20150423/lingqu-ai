@@ -150,7 +150,10 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 	}()
 
 	// First attempt + up to 3 failover accounts (max 4 total).
+	pilot := openAIPilotAttempt{gateway: h.gatewayService}
+	defer pilot.release(c.Request.Context())
 	for attempt := 0; attempt < 4; attempt++ {
+		pilot.release(c.Request.Context())
 		selected, selectErr := h.gatewayService.SelectAccountWithLoadAwareness(
 			c.Request.Context(), groupID, "", searchModel, failedAccounts, "", 0,
 		)
@@ -175,6 +178,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 			break
 		}
 
+		pilot.begin(c.Request.Context(), selected)
 		if rejectSelectedAccountIfModerated(c, selected.Account.ID, selectionReleaseFunc(selected), webSearchSecurityAuditError) {
 			return
 		}
@@ -201,6 +205,7 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 			break
 		}
 		var failoverErr *service.UpstreamFailoverError
+		pilot.fail(c, apiKey, searchModel, "", false, err)
 		if !errors.As(err, &failoverErr) || !failoverErr.ShouldRetryNextAccount() {
 			break
 		}
@@ -244,8 +249,11 @@ func (h *GatewayHandler) WebSearch(c *gin.Context) {
 			).Info("gateway.web_search.search_price_per_1k_explicit_free")
 		}
 	}
+	outcome := pilot.takeSuccess()
 	h.submitMandatoryUsageRecordTask(c.Request.Context(), func(ctx context.Context) {
 		if err := h.gatewayService.RecordUsage(ctx, &service.RecordUsageInput{
+			SubPilotLeaseID:   outcome.leaseID,
+			SubPilotRequestID: outcome.requestID,
 			Result: &service.ForwardResult{
 				RequestID:   searchRequestID,
 				Model:       "grok-" + strings.ReplaceAll(searchLabel, "_", "-"),

@@ -52,6 +52,13 @@ describe('video gateway API', () => {
     expect((init.headers as Headers).has('Content-Type')).toBe(false)
   })
 
+  it('keeps subsequent files on the channel selected for the public model', async () => {
+    const fetchMock = vi.fn().mockResolvedValue(new Response('{}', { status: 201 }))
+    vi.stubGlobal('fetch', fetchMock)
+    await uploadVideoMedia('test', new File(['x'], 'ref.webp'), undefined, 'video/demo', 'vidmedia_anchor')
+    expect(fetchMock.mock.calls[0][0]).toContain('/v1/videos/uploads?model=video%2Fdemo&bind_media_id=vidmedia_anchor')
+  })
+
   it('fetches completed video bytes with bearer authentication', async () => {
     const fetchMock = vi.fn().mockResolvedValue(new Response(new Blob(['video']), { status: 200 }))
     vi.stubGlobal('fetch', fetchMock)

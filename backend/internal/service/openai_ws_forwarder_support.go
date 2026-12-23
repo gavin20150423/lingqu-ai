@@ -681,6 +681,10 @@ func (s *OpenAIGatewayService) resolveAccountByPreviousResponseIDForCapability(
 		}
 		account = latest
 	}
+	if !account.IsSchedulableIgnoringCooldowns() || !IsAccountVisibleToRequestUser(ctx, account) ||
+		!pilotAccountClientAllowed(ctx, s.cfg, groupID, account) {
+		return 0, nil, "", nil
+	}
 	if requireCompact && openAICompactSupportTier(account) == 0 {
 		_ = store.DeleteResponseAccount(ctx, derefGroupID(groupID), responseID)
 		return 0, nil, "", nil

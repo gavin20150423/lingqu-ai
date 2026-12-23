@@ -19,6 +19,28 @@ import (
 	"github.com/tidwall/gjson"
 )
 
+func TestCompatibleImagesSeedreamAndQwen(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, model := range []string{"doubao-seedream-4-5-251128", "seedream-4.0", "seedream-5.0-lite", "seedream-5.0-pro", "seedream-5.0-flash", "seedream-5.5", "qwen-image-2.1-pro", "qwen-image-2.1-turbo", "qwen-image-3.0", "qwen-image-3.0-pro"} {
+		t.Run(model, func(t *testing.T) {
+			body := []byte(fmt.Sprintf(`{"model":%q,"size":"2048x2048","prompt":"test","image":["data:image/png;base64,QQ==","data:image/png;base64,Qg=="]}`, model))
+			c, _ := gin.CreateTestContext(httptest.NewRecorder())
+			c.Request = httptest.NewRequest(http.MethodPost, openAIImagesGenerationsEndpoint, bytes.NewReader(body))
+			parsed, err := (&OpenAIGatewayService{}).ParseOpenAIImagesRequest(c, body)
+			require.NoError(t, err)
+			require.Len(t, parsed.InputImageURLs, 2)
+			require.Equal(t, OpenAIImagesCapabilityAPIKey, parsed.RequiredCapability)
+			require.False(t, isOpenAIImageGenerationModel(model))
+			require.False(t, (&Account{Platform: PlatformOpenAI, Type: AccountTypeOAuth}).SupportsOpenAIImageCapability(parsed.RequiredCapability))
+			original := OpenAIImagesRequest{RequiredCapability: OpenAIImagesCapabilityNative}
+			require.Equal(t, OpenAIImagesCapabilityAPIKey, original.RequiredCapabilityForModel(model))
+		})
+	}
+	for _, model := range []string{"seedream", "seedance-4.5", "qwen-image-3.0-video", "qwen3-max", "fake-seedream-4.5"} {
+		require.Error(t, validateCompatibleImagesModel(model))
+	}
+}
+
 func TestCompatibleImagesGeminiModels(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 	for _, model := range []string{"gemini-2.5-flash-image", "gemini-2.5-flash-image-preview", "gemini-3-pro-image", "gemini-3.1-flash-image"} {

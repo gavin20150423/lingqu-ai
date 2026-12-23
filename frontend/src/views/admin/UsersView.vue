@@ -1,31 +1,27 @@
 <template>
   <AppLayout>
-    <TablePageLayout>
-      <!-- Single Row: Search, Filters, and Actions -->
+    <TablePageLayout class="user-list">
       <template #filters>
-        <div class="flex flex-wrap items-center gap-3">
-          <!-- Left: Search + Active Filters -->
-          <div class="flex min-w-0 basis-full flex-wrap items-center gap-3 md:basis-auto md:flex-1">
-            <!-- Search Box -->
-            <div class="relative w-full md:w-64">
-              <Icon
-                name="search"
-                size="md"
-                class="absolute left-3 top-1/2 -translate-y-1/2 text-gray-400"
-              />
+        <div class="user-toolbar" @keydown.esc="closeSettings">
+          <div class="user-quick-filters">
+            <div class="user-search">
+              <Icon name="search" size="sm" />
               <input
                 v-model="searchQuery"
-                type="text"
+                type="search"
+                autocomplete="off"
+                :aria-label="t('admin.users.searchUsers')"
                 :placeholder="t('admin.users.searchUsers')"
-                class="input pl-10"
+                class="input"
                 @input="handleSearch"
+                @keydown.enter="submitSearch"
               />
             </div>
 
-            <!-- Role Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('role')" class="w-full sm:w-32">
+            <div v-if="visibleFilters.has('role')" class="user-quick-select">
               <Select
                 v-model="filters.role"
+                :aria-label="t('admin.users.roleFilter')"
                 :options="[
                   { value: '', label: t('admin.users.allRoles') },
                   { value: 'admin', label: t('admin.users.admin') },
@@ -35,10 +31,10 @@
               />
             </div>
 
-            <!-- Status Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('status')" class="w-full sm:w-32">
+            <div v-if="visibleFilters.has('status')" class="user-quick-select">
               <Select
                 v-model="filters.status"
+                :aria-label="t('common.status')"
                 :options="[
                   { value: '', label: t('admin.users.allStatus') },
                   { value: 'active', label: t('common.active') },
@@ -48,10 +44,40 @@
               />
             </div>
 
-            <!-- Group Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('group')" class="w-full sm:w-44">
+            <div v-if="visibleFilters.has('mediaTier')" class="user-quick-select">
+              <Select
+                v-model="filters.mediaTier"
+                :aria-label="t('admin.users.mediaTier')"
+                :options="tierOptions"
+                @change="applyFilter"
+              />
+            </div>
+            <div v-if="visibleFilters.has('exclusiveGroup')" class="user-quick-select user-exclusive-select">
+              <Select
+                v-model="filters.exclusiveGroup"
+                :aria-label="t('admin.users.exclusiveGroups')"
+                :options="exclusiveGroupOptions"
+                searchable
+                :search-placeholder="t('admin.users.searchGroups')"
+                @change="applyFilter"
+              />
+            </div>
+            <button
+              v-if="hasActiveFilters"
+              type="button"
+              class="user-reset"
+              data-test="reset-user-filters"
+              @click="resetFilters"
+            >
+              {{ t('common.reset') }}
+            </button>
+          </div>
+
+          <div v-if="hasExtraFilters" class="user-extra-filters">
+            <div v-if="visibleFilters.has('group')">
               <Select
                 v-model="filters.group"
+                :aria-label="t('admin.users.authorizedGroupFilter')"
                 :options="groupFilterOptions"
                 searchable
                 creatable
@@ -62,9 +88,10 @@
             </div>
 
             <!-- API Key Group Filter (visible when enabled) -->
-            <div v-if="visibleFilters.has('apiKeyGroup')" class="w-full sm:w-44">
+            <div v-if="visibleFilters.has('apiKeyGroup')">
               <Select
                 v-model="filters.apiKeyGroup"
+                :aria-label="t('admin.users.apiKeyGroupFilter')"
                 :options="apiKeyGroupFilterOptions"
                 searchable
                 :search-placeholder="t('admin.users.searchApiKeyGroups')"
@@ -74,10 +101,7 @@
 
             <!-- Dynamic Attribute Filters -->
             <template v-for="(value, attrId) in activeAttributeFilters" :key="attrId">
-              <div
-                v-if="visibleFilters.has(`attr_${attrId}`)"
-                class="relative w-full sm:w-36"
-              >
+              <div v-if="visibleFilters.has(`attr_${attrId}`)">
                 <!-- Text/Email/URL/Textarea/Date type: styled input -->
                 <input
                   v-if="['text', 'textarea', 'email', 'url', 'date'].includes(getAttributeDefinition(Number(attrId))?.type || 'text')"
@@ -102,6 +126,7 @@
                   <div class="w-full">
                     <Select
                       :model-value="value"
+                      :aria-label="getAttributeDefinitionName(Number(attrId))"
                       :options="[
                         { value: '', label: getAttributeDefinitionName(Number(attrId)) },
                         ...(getAttributeDefinition(Number(attrId))?.options || [])
@@ -123,39 +148,41 @@
             </template>
           </div>
 
-          <!-- Right: Actions and Settings -->
-          <div class="flex w-full flex-wrap items-center justify-start gap-2 md:w-auto md:justify-end">
-            <!-- Mobile: Secondary buttons (icon only) -->
-            <div class="flex items-center gap-2 md:contents">
+          <div class="user-tools">
+            <div class="user-settings">
               <!-- Refresh Button -->
               <button
                 @click="loadUsers"
                 :disabled="loading"
-                class="btn btn-secondary px-2 md:px-3"
+                class="btn btn-secondary"
                 :title="t('common.refresh')"
+                :aria-label="t('common.refresh')"
               >
-                <Icon name="refresh" size="md" :class="loading ? 'animate-spin' : ''" />
+                <Icon name="refresh" size="sm" :class="loading ? 'animate-spin' : ''" />
               </button>
               <!-- Filter Settings Dropdown -->
               <div class="relative" ref="filterDropdownRef">
                 <button
                   @click="showFilterDropdown = !showFilterDropdown"
-                  class="btn btn-secondary px-2 md:px-3"
+                  class="btn btn-secondary"
                   :title="t('admin.users.filterSettings')"
+                  :aria-label="t('admin.users.filterSettings')"
+                  :aria-expanded="showFilterDropdown"
                 >
-                  <Icon name="filter" size="sm" class="md:mr-1.5" />
-                  <span class="hidden md:inline">{{ t('admin.users.filterSettings') }}</span>
+                  <Icon name="filter" size="sm" />
+                  <span>{{ t('admin.users.filterSettings') }}</span>
                 </button>
                 <!-- Dropdown menu -->
                 <div
                   v-if="showFilterDropdown"
-                  class="absolute left-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800 lg:left-auto lg:right-0"
+                  class="user-settings-menu"
                 >
                   <!-- Built-in filters -->
                   <button
                     v-for="filter in builtInFilters"
                     :key="filter.key"
                     @click="toggleBuiltInFilter(filter.key)"
+                    :aria-pressed="visibleFilters.has(filter.key)"
                     class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
                   >
                     <span>{{ filter.name }}</span>
@@ -177,6 +204,7 @@
                     v-for="attr in filterableAttributes"
                     :key="attr.id"
                     @click="toggleAttributeFilter(attr)"
+                    :aria-pressed="visibleFilters.has(`attr_${attr.id}`)"
                     class="flex w-full items-center justify-between px-4 py-2 text-left text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
                   >
                     <span>{{ attr.name }}</span>
@@ -194,24 +222,27 @@
               <div class="relative" ref="columnDropdownRef">
                 <button
                   @click="showColumnDropdown = !showColumnDropdown"
-                  class="btn btn-secondary px-2 md:px-3"
+                  class="btn btn-secondary"
                   :title="t('admin.users.columnSettings')"
+                  :aria-label="t('admin.users.columnSettings')"
+                  :aria-expanded="showColumnDropdown"
                 >
-                  <svg class="h-4 w-4 md:mr-1.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
+                  <svg class="h-4 w-4" fill="none" stroke="currentColor" viewBox="0 0 24 24" stroke-width="1.5">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 4.5v15m6-15v15m-10.875 0h15.75c.621 0 1.125-.504 1.125-1.125V5.625c0-.621-.504-1.125-1.125-1.125H4.125C3.504 4.5 3 5.004 3 5.625v12.75c0 .621.504 1.125 1.125 1.125z" />
                   </svg>
-                  <span class="hidden md:inline">{{ t('admin.users.columnSettings') }}</span>
+                  <span>{{ t('admin.users.columnSettings') }}</span>
                 </button>
                 <!-- Dropdown menu -->
                 <div
                   v-if="showColumnDropdown"
-                  class="absolute left-0 top-full z-50 mt-1 max-h-80 w-48 overflow-y-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-dark-600 dark:bg-dark-800 lg:left-auto lg:right-0"
+                  class="user-settings-menu"
                 >
                   <button
                     v-for="col in toggleableColumns"
                     :key="col.key"
                     :disabled="isForcedVisibleColumn(col.key)"
                     @click="toggleColumn(col.key)"
+                    :aria-pressed="isColumnVisible(col.key)"
                     :class="[
                       'flex w-full items-center justify-between px-4 py-2 text-left text-sm',
                       isForcedVisibleColumn(col.key)
@@ -234,39 +265,43 @@
               <!-- Attributes Config Button -->
               <button
                 @click="showAttributesModal = true"
-                class="btn btn-secondary px-2 md:px-3"
+                class="btn btn-secondary"
                 :title="t('admin.users.attributes.configButton')"
+                :aria-label="t('admin.users.attributes.configButton')"
               >
-                <Icon name="cog" size="sm" class="md:mr-1.5" />
-                <span class="hidden md:inline">{{ t('admin.users.attributes.configButton') }}</span>
+                <Icon name="cog" size="sm" />
+                <span>{{ t('admin.users.attributes.configButton') }}</span>
               </button>
             </div>
 
+            <button @click="showCreateModal = true" class="btn btn-primary whitespace-nowrap">
+              <Icon name="plus" size="sm" />
+              {{ t('admin.users.createUser') }}
+            </button>
+          </div>
+
+          <div v-if="selectedCount > 0" class="user-bulk">
             <button
-              v-if="selectedCount > 0"
-              class="btn btn-secondary flex-1 md:flex-initial"
+              class="btn btn-secondary"
               data-test="bulk-edit-limits"
               @click="showBulkEditModal = true"
             >
-              <Icon name="users" size="md" class="mr-2" />
+              <Icon name="users" size="sm" />
               {{ t('admin.users.bulkLimits.action', { count: selectedCount }) }}
             </button>
 
             <button
-              v-if="selectedCount > 0"
-              class="btn btn-danger flex-1 md:flex-initial"
+              class="btn btn-danger"
               data-test="bulk-delete-users"
               :disabled="bulkDeleting"
               @click="bulkDeleteIds = [...selectedIds]"
             >
-              <Icon name="trash" size="md" class="mr-2" />
+              <Icon name="trash" size="sm" />
               {{ t('admin.users.bulkDelete.action', { count: selectedCount }) }}
             </button>
 
-            <!-- Create User Button (full width on mobile, auto width on desktop) -->
-            <button @click="showCreateModal = true" class="btn btn-primary flex-1 whitespace-nowrap md:flex-initial">
-              <Icon name="plus" size="md" class="mr-2 shrink-0" />
-              {{ t('admin.users.createUser') }}
+            <button type="button" class="user-reset" data-test="clear-user-selection" @click="clearSelection">
+              {{ t('keys.bulkEdit.clearSelection') }}
             </button>
           </div>
         </div>
@@ -340,6 +375,36 @@
             <span :class="['badge', value === 'admin' ? 'badge-purple' : 'badge-gray']">
               {{ t('admin.users.roles.' + value) }}
             </span>
+          </template>
+
+          <template #cell-media_tier="{ row }">
+            <RouterLink
+              :to="{ path: '/admin/media-library', query: { user_id: row.id } }"
+              :title="t('admin.users.mediaTierManage')"
+              class="tier-link"
+              :class="row.media_tier"
+              @click.stop
+            >{{ tierLabel(row.media_tier) }}</RouterLink>
+          </template>
+          <template #cell-lifetime_spend="{ row }">
+            <span class="lifetime-spend">{{ formatSpend(row.lifetime_spend) }}</span>
+          </template>
+          <template #cell-exclusive_groups="{ row }">
+            <span v-if="!Array.isArray(row.exclusive_groups)" class="access-muted">—</span>
+            <span v-else-if="!row.exclusive_groups.length" class="access-muted">{{ t('admin.users.exclusiveAccessNone') }}</span>
+            <span v-else-if="row.exclusive_groups.length===1" class="exclusive-name" :title="row.exclusive_groups[0].name">
+              {{ row.exclusive_groups[0].name }}
+            </span>
+            <details v-else class="exclusive-list" @click.stop>
+              <summary>
+                <span class="exclusive-name" :title="row.exclusive_groups[0].name">{{ row.exclusive_groups[0].name }}</span>
+                <span class="access-count">+{{ row.exclusive_groups.length - 1 }}</span>
+                <Icon name="chevronDown" size="xs" />
+              </summary>
+              <ul>
+                <li v-for="group in row.exclusive_groups.slice(1)" :key="group.id">{{ group.name }}</li>
+              </ul>
+            </details>
           </template>
 
           <template #cell-groups="{ row }">
@@ -595,17 +660,17 @@
           </template>
 
           <template #cell-created_at="{ value }">
-            <span class="text-sm text-gray-500 dark:text-dark-400">{{ formatDateTime(value) }}</span>
+            <span class="user-date text-sm text-gray-500 dark:text-dark-400">{{ formatDateTime(value) }}</span>
           </template>
 
           <template #cell-last_used_at="{ value }">
-            <span class="text-sm text-gray-500 dark:text-dark-400">
+            <span class="user-date text-sm text-gray-500 dark:text-dark-400">
               {{ value ? formatDateTime(value) : '-' }}
             </span>
           </template>
 
           <template #cell-last_active_at="{ value }">
-            <span class="text-sm text-gray-500 dark:text-dark-400">
+            <span class="user-date text-sm text-gray-500 dark:text-dark-400">
               {{ value ? formatDateTime(value) : '-' }}
             </span>
           </template>
@@ -650,7 +715,13 @@
           </template>
 
           <template #empty>
+            <div v-if="hasActiveFilters" role="status" class="user-empty">
+              <Icon name="search" size="sm" />
+              {{ t('admin.users.noUsersYet') }}
+              <button type="button" class="user-reset" @click="resetFilters">{{ t('common.reset') }}</button>
+            </div>
             <EmptyState
+              v-else
               :title="t('admin.users.noUsersYet')"
               :description="t('admin.users.createFirstUser')"
               :action-text="t('admin.users.createUser')"
@@ -692,6 +763,14 @@
                 {{ t('admin.users.apiKeys') }}
               </button>
 
+              <RouterLink
+                :to="{ path: '/admin/media-library', query: { user_id: user.id } }"
+                class="flex w-full items-center gap-2 px-4 py-2 text-sm text-gray-700 hover:bg-gray-100 dark:text-gray-300 dark:hover:bg-dark-700"
+                @click="closeActionMenu()"
+              >
+                <Icon name="grid" size="sm" class="text-gray-400" :stroke-width="2" />
+                素材库与等级
+              </RouterLink>
               <!-- Allowed Groups -->
               <button
                 @click="handleAllowedGroups(user); closeActionMenu()"
@@ -899,6 +978,9 @@ const allColumns = computed<Column[]>(() => [
   // Dynamic attribute columns
   ...attributeColumns.value,
   { key: 'role', label: t('admin.users.columns.role'), sortable: true },
+  { key: 'media_tier', label: t('admin.users.mediaTier'), sortable: false },
+  { key: 'lifetime_spend', label: t('admin.users.lifetimeSpend'), sortable: false },
+  { key: 'exclusive_groups', label: t('admin.users.exclusiveGroups'), sortable: false },
   { key: 'groups', label: t('admin.users.columns.groups'), sortable: false },
   { key: 'subscriptions', label: t('admin.users.columns.subscriptions'), sortable: false },
   { key: 'balance', label: t('admin.users.columns.balance'), sortable: true },
@@ -1129,18 +1211,54 @@ const apiKeyGroupFilterOptions = computed(() =>
   }) as SelectOption[]
 )
 
+type Tier = NonNullable<AdminUser['media_tier']>
+type ExclusiveFilter = 'any' | 'none' | number | ''
+const tierLabel = (tier?: Tier) => {
+  if (tier==='normal') return t('admin.users.mediaTierNormal')
+  return tier==='vip' || tier==='svip' ? tier.toUpperCase() : '—'
+}
+const spendFormatter = new Intl.NumberFormat('en-US', { style:'currency', currency:'USD', minimumFractionDigits:2, maximumFractionDigits:4 })
+const formatSpend = (value?: number) => typeof value==='number' && Number.isFinite(value) ? spendFormatter.format(value) : '—'
+const tierOptions = computed(() => [
+  { value:'', label:t('admin.users.mediaTierAll') },
+  ...(['normal', 'vip', 'svip'] as const).map(value => ({value, label:tierLabel(value)}))
+])
+const exclusiveGroupOptions = computed(() => {
+  const options: { value: ExclusiveFilter; label: string }[] = [
+    { value:'', label:t('admin.users.allExclusiveGroups') },
+    { value:'any', label:t('admin.users.hasExclusiveGroups') },
+    { value:'none', label:t('admin.users.noExclusiveAccess') },
+  ]
+  for (const group of allGroupsForApiKeyFilter.value) {
+    if (!group.is_exclusive) continue
+    const name=group.status==='inactive' ? group.name+' ('+t('admin.users.disabled')+')' : group.name
+    options.push({value:group.id,label:name})
+  }
+  if (typeof filters.exclusiveGroup==='number' && !options.some(item=>item.value===filters.exclusiveGroup)) {
+    options.push({value:filters.exclusiveGroup,label:'#'+filters.exclusiveGroup})
+  }
+  return options
+})
 // Filter values (role, status, and custom attributes)
 const filters = reactive({
   role: '',
   status: '',
+  mediaTier: '' as Tier | '',
+  exclusiveGroup: '' as ExclusiveFilter,
   group: '',  // group name for fuzzy match, '' = all
   apiKeyGroup: null as number | null  // group id bound to the user's API keys, null = all
 })
 const activeAttributeFilters = reactive<Record<number, string>>({})
 
-// Visible filters tracking (which filters are shown in the UI)
-// Keys: 'role', 'status', 'attr_${id}'
-const visibleFilters = reactive<Set<string>>(new Set())
+const visibleFilters = reactive(new Set(['role', 'status', 'mediaTier', 'exclusiveGroup']))
+const hasExtraFilters = computed(() =>
+  visibleFilters.has('group') || visibleFilters.has('apiKeyGroup') ||
+  Object.keys(activeAttributeFilters).some(id => visibleFilters.has(`attr_${id}`))
+)
+const hasActiveFilters = computed(() =>
+  !!searchQuery.value || !!filters.role || !!filters.status || !!filters.group || !!filters.mediaTier || !!filters.exclusiveGroup ||
+  filters.apiKeyGroup != null || Object.values(activeAttributeFilters).some(Boolean)
+)
 
 // Dropdown states
 const showFilterDropdown = ref(false)
@@ -1149,6 +1267,13 @@ const showColumnDropdown = ref(false)
 // Dropdown refs for click outside detection
 const filterDropdownRef = ref<HTMLElement | null>(null)
 const columnDropdownRef = ref<HTMLElement | null>(null)
+
+function closeSettings() {
+  const active = showFilterDropdown.value ? filterDropdownRef : showColumnDropdown.value ? columnDropdownRef : null
+  showFilterDropdown.value = false
+  showColumnDropdown.value = false
+  active?.value?.querySelector('button')?.focus()
+}
 
 // localStorage keys
 const FILTER_VALUES_KEY = 'user-filter-values'
@@ -1163,6 +1288,8 @@ const filterableAttributes = computed(() =>
 const builtInFilters = computed(() => [
   { key: 'role', name: t('admin.users.columns.role'), type: 'select' as const },
   { key: 'status', name: t('admin.users.columns.status'), type: 'select' as const },
+  { key: 'mediaTier', name: t('admin.users.mediaTier'), type: 'select' as const },
+  { key: 'exclusiveGroup', name: t('admin.users.exclusiveGroups'), type: 'select' as const },
   { key: 'group', name: t('admin.users.authorizedGroupFilter'), type: 'select' as const },
   { key: 'apiKeyGroup', name: t('admin.users.apiKeyGroupFilter'), type: 'select' as const }
 ])
@@ -1173,13 +1300,29 @@ const loadSavedFilters = () => {
     // Load visible filters
     const savedVisible = localStorage.getItem(VISIBLE_FILTERS_KEY)
     if (savedVisible) {
-      const parsed = JSON.parse(savedVisible) as string[]
-      parsed.forEach(key => visibleFilters.add(key))
+      const parsed = JSON.parse(savedVisible)
+      // An explicitly empty list means the administrator hid all filters.
+      if (Array.isArray(parsed)) {
+        visibleFilters.clear()
+        for (const key of parsed) if (typeof key === 'string') visibleFilters.add(key)
+      }
     }
     // Load filter values
     const savedValues = localStorage.getItem(FILTER_VALUES_KEY)
+    const saved = savedValues ? JSON.parse(savedValues) : {}
+    // Existing custom layouts keep their original filters. Introduce the new
+    // controls once, unless the administrator deliberately hid every filter.
+    if (visibleFilters.size && !('mediaTier' in saved)) {
+      visibleFilters.add('mediaTier')
+      visibleFilters.add('exclusiveGroup')
+    }
     if (savedValues) {
-      const parsed = JSON.parse(savedValues)
+      const parsed = saved
+      if (visibleFilters.has('mediaTier') && ['normal','vip','svip'].includes(parsed.mediaTier)) filters.mediaTier=parsed.mediaTier
+      const exclusive=parsed.exclusiveGroup
+      if (visibleFilters.has('exclusiveGroup') && (exclusive==='any' || exclusive==='none' || (Number.isSafeInteger(exclusive) && exclusive>0))) {
+        filters.exclusiveGroup=exclusive
+      }
       if (parsed.role) filters.role = parsed.role
       if (parsed.status) filters.status = parsed.status
       if (parsed.group) filters.group = parsed.group
@@ -1202,6 +1345,8 @@ const saveFiltersToStorage = () => {
     const values = {
       role: filters.role,
       status: filters.status,
+      mediaTier: filters.mediaTier,
+      exclusiveGroup: filters.exclusiveGroup,
       group: filters.group,
       apiKeyGroup: filters.apiKeyGroup,
       attributes: activeAttributeFilters
@@ -1591,6 +1736,8 @@ const loadUsers = async () => {
         role: filters.role as any,
         status: filters.status as any,
         search: searchQuery.value || undefined,
+        media_tier: filters.mediaTier || undefined,
+        exclusive_group: filters.exclusiveGroup || undefined,
         group_name: filters.group || undefined,
         api_key_group_id: filters.apiKeyGroup ?? undefined,
         attributes: Object.keys(attrFilters).length > 0 ? attrFilters : undefined,
@@ -1641,12 +1788,19 @@ const handleBulkLimitsSuccess = async () => {
 }
 
 let searchTimeout: ReturnType<typeof setTimeout>
+const searchFromStart = () => {
+  clearTimeout(searchTimeout)
+  pagination.page = 1
+  void loadUsers()
+}
+
+const submitSearch = (event: KeyboardEvent) => {
+  if (!event.isComposing) searchFromStart()
+}
+
 const handleSearch = () => {
   clearTimeout(searchTimeout)
-  searchTimeout = setTimeout(() => {
-    pagination.page = 1
-    loadUsers()
-  }, 300)
+  searchTimeout = setTimeout(searchFromStart, 300)
 }
 
 const handlePageChange = (page: number) => {
@@ -1682,16 +1836,16 @@ const toggleBuiltInFilter = (key: string) => {
     visibleFilters.delete(key)
     if (key === 'role') filters.role = ''
     if (key === 'status') filters.status = ''
+    if (key === 'mediaTier') filters.mediaTier = ''
+    if (key === 'exclusiveGroup') filters.exclusiveGroup = ''
     if (key === 'group') filters.group = ''
     if (key === 'apiKeyGroup') filters.apiKeyGroup = null
   } else {
     visibleFilters.add(key)
     if (key === 'group') loadAllGroups()
-    if (key === 'apiKeyGroup') loadAllGroupsForApiKeyFilter()
+    if (key === 'apiKeyGroup' || key === 'exclusiveGroup') loadAllGroupsForApiKeyFilter()
   }
-  saveFiltersToStorage()
-  pagination.page = 1
-  loadUsers()
+  applyFilter()
 }
 
 // Toggle a custom attribute filter
@@ -1704,9 +1858,7 @@ const toggleAttributeFilter = (attr: UserAttributeDefinition) => {
     visibleFilters.add(key)
     activeAttributeFilters[attr.id] = ''
   }
-  saveFiltersToStorage()
-  pagination.page = 1
-  loadUsers()
+  applyFilter()
 }
 
 const updateAttributeFilter = (attrId: number, value: string) => {
@@ -1716,7 +1868,19 @@ const updateAttributeFilter = (attrId: number, value: string) => {
 // Apply filter and save to localStorage
 const applyFilter = () => {
   saveFiltersToStorage()
-  loadUsers()
+  searchFromStart()
+}
+
+const resetFilters = () => {
+  searchQuery.value = ''
+  filters.role = ''
+  filters.status = ''
+  filters.mediaTier = ''
+  filters.exclusiveGroup = ''
+  filters.group = ''
+  filters.apiKeyGroup = null
+  for (const key of Object.keys(activeAttributeFilters)) activeAttributeFilters[Number(key)] = ''
+  applyFilter()
 }
 
 const handleEdit = (user: AdminUser) => {
@@ -1883,7 +2047,7 @@ onMounted(async () => {
   if (hasVisibleGroupsColumn.value || visibleFilters.has('group')) {
     loadAllGroups()
   }
-  if (visibleFilters.has('apiKeyGroup')) {
+  if (visibleFilters.has('apiKeyGroup') || visibleFilters.has('exclusiveGroup')) {
     loadAllGroupsForApiKeyFilter()
   }
   document.addEventListener('click', handleClickOutside)
@@ -1897,3 +2061,103 @@ onUnmounted(() => {
   abortController?.abort()
 })
 </script>
+
+<style scoped>
+.user-toolbar {
+  container: user-tools / inline-size;
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 10px 16px;
+}
+/* Keep the in-place settings popovers above sticky table headings. */
+.user-toolbar:has(.user-settings-menu) { position: relative; z-index: 10 }
+.user-quick-filters, .user-tools, .user-settings, .user-bulk, .user-empty {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+.user-quick-filters, .user-bulk { flex-wrap: wrap }
+.user-search { position: relative; flex: 1 1 215px; min-width: 0; max-width: 350px }
+.user-search > svg {
+  position: absolute;
+  top: 50%;
+  left: 10px;
+  transform: translateY(-50%);
+  pointer-events: none;
+  color: var(--adm-muted);
+}
+.user-toolbar .user-search input.input { padding-inline-start: 32px }
+.user-quick-select { width: 112px }
+.user-quick-select.user-exclusive-select { width: 152px }
+.tier-link { display: inline-flex; align-items: center; padding: 2px 9px; font-size: 12px; font-weight: 600; line-height: 1.6; border-radius: 7px; background: var(--adm-raised); color: var(--adm-muted) }
+.tier-link.vip { background: #108d9418; color: #087377 }
+.tier-link.svip { background: #e2a21a1c; color: #96600c }
+.dark .tier-link.vip { color: #5ed7c9 }
+.dark .tier-link.svip { color: #f6c474 }
+.tier-link:hover { text-decoration: underline; text-underline-offset: 3px }
+.lifetime-spend { font-variant-numeric: tabular-nums; font-weight: 550 }
+.access-muted { font-size: 12px; color: var(--adm-muted) }
+.exclusive-name { display: block; max-width: 144px; overflow: hidden; text-overflow: ellipsis; font-size: 13px }
+.exclusive-list summary { display: flex; align-items: center; gap: 5px; cursor: pointer; list-style: none; color: var(--adm-accent) }
+.exclusive-list summary::-webkit-details-marker { display: none }
+.exclusive-list[open] summary svg { transform: rotate(180deg) }
+.exclusive-list[open] summary .exclusive-name { white-space: normal; overflow-wrap: anywhere }
+.exclusive-list[open] .access-count { display: none }
+.exclusive-list ul { max-width: 190px; max-height: 180px; overflow: auto; margin-top: 6px; padding-left: 9px; border-left: 2px solid var(--adm-line); white-space: normal; overflow-wrap: anywhere; font-size: 12px; line-height: 1.9 }
+.access-count { background: var(--adm-raised); font-size: 11px; padding: 1px 5px; border-radius: 5px }
+.user-tools { grid-area: 1 / 2 }
+.user-tools .btn, .user-bulk .btn { gap: 6px; white-space: nowrap }
+.user-extra-filters, .user-bulk { grid-column: 1 / -1 }
+.user-extra-filters {
+  display: grid;
+  gap: 8px;
+  grid-template-columns: repeat(auto-fill, minmax(min(184px, 100%), 1fr));
+}
+.user-reset {
+  flex: none;
+  min-height: 32px;
+  color: var(--adm-accent);
+  font-size: 13px;
+  padding-inline: 4px;
+}
+.user-reset:hover { text-decoration: underline }
+.user-empty { justify-content: center; color: var(--adm-muted); font-size: 13px; padding: 24px 0 }
+.user-settings-menu {
+  position: absolute;
+  z-index: 50;
+  right: 0;
+  top: calc(100% + 5px);
+  width: 200px;
+  max-height: min(320px, 48vh);
+  padding-block: 4px;
+  overflow-y: auto;
+  background: var(--adm-surface);
+  border: 1px solid var(--adm-line);
+  border-radius: 8px;
+  box-shadow: 0 10px 30px #0002;
+}
+.user-settings-menu button { font-size: 13px; padding: 7px 12px; gap: 8px; overflow-wrap: anywhere }
+.user-settings-menu button:enabled { color: var(--adm-text) }
+.user-settings-menu button:hover:enabled { background: var(--adm-raised) }
+.user-settings-menu button svg { color: var(--adm-accent); flex-shrink: 0 }
+@container user-tools (max-width: 1290px) {
+  .user-settings .btn span { display: none }
+  .user-settings .btn { width: 34px; padding-inline: 0 }
+  .user-quick-select { width: 100px }
+}
+@container user-tools (max-width: 1010px) {
+  .user-quick-filters, .user-tools { grid-column: 1 / -1 }
+  .user-search { max-width: none }
+  .user-tools { grid-row: 2; justify-content: flex-end; flex-wrap: wrap }
+  .user-settings-menu { left: 0; right: auto }
+}
+@container user-tools (max-width: 735px) {
+  .user-search { flex-basis: 100% }
+  .user-quick-select { flex: 1 1 42%; min-width: 0 }
+  .user-tools { justify-content: space-between }
+  .user-toolbar .user-tools .btn-primary { padding-inline: 8px }
+  .user-settings-menu { width: min(200px, 100cqi - 88px) }
+}
+</style>

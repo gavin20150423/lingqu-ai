@@ -1,21 +1,11 @@
-/**
- * 渠道定价「保存即清空」回归测试。
- *
- * 线上事故：渠道「国模」(id=3) 在页面上点一次保存，7 条定价被静默删光。
- * 链路是 formToAPI() 的 `if (!section.enabled) continue` —— 平台分区被取消勾选后，
- * 该分区的定价被静默丢弃，产出的空数组又命中后端「全量替换」语义执行了 DELETE。
- *
- * 修正后的约定：
- *   1. 平台分区被取消勾选但仍持有定价时，界面上必须给出警告；
- *   2. 本次提交会清空已有定价/规则时，必须先弹确认框，用户确认后才带 clear_* 标记下发；
- *   3. 渠道本来就没有数据时不下发空数组（省略字段 = 后端保持原样）。
- */
-import { defineComponent, h } from 'vue'
+import { defineComponent, h, type PropType } from 'vue'
 import { flushPromises, mount, type VueWrapper } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel, ChannelModelPricing } from '@/api/admin/channels'
+import type { PricingFormEntry } from '@/components/admin/channel/types'
 import { resetPlatformCatalog } from '@/constants/platformCatalog'
 import ChannelsView from '@/views/admin/ChannelsView.vue'
+import ChannelRules from '@/components/admin/channel/ChannelRules.vue'
 
 const { listChannels, getAllGroups, updateChannel, createChannel, getAccountById, showSuccess, showError } =
   vi.hoisted(() => ({
@@ -37,7 +27,7 @@ vi.mock('@/api/admin', () => ({
       syncPricingModels: vi.fn(),
       remove: vi.fn()
     },
-    groups: { getAll: getAllGroups },
+    groups: { getAll: getAllGroups, getAllIncludingInactive: getAllGroups },
     accounts: { getById: getAccountById },
     settings: { getWebSearchEmulationConfig: vi.fn().mockResolvedValue({ enabled: false }) }
   }
@@ -127,6 +117,17 @@ function channelFixture(overrides: Partial<Channel> = {}): Channel {
   }
 }
 
+const PricingEntryCardStub = defineComponent({
+  name: 'PricingEntryCard',
+  props: {
+    entry: { type: Object as PropType<PricingFormEntry>, required: true },
+    enableTimePricing: Boolean,
+    platform: String,
+  },
+  emits: ['update', 'remove'],
+  template: '<div class="pricing-entry">{{ entry.models.join(",") }}</div>'
+})
+
 function mountView() {
   return mount(ChannelsView, {
     global: {
@@ -141,10 +142,7 @@ function mountView() {
         }),
         DataTable: DataTableStub,
         ConfirmDialog: ConfirmDialogStub,
-        PricingEntryCard: defineComponent({
-          props: ['entry'],
-          template: '<div class="pricing-entry">{{ entry.models.join(",") }}</div>'
-        }),
+        PricingEntryCard: PricingEntryCardStub,
         Pagination: true,
         EmptyState: true,
         Select: true,
@@ -180,12 +178,24 @@ async function submitForm(wrapper: VueWrapper) {
   await flushPromises()
 }
 
-/** 切换到某平台的 tab，定价卡片才可见（v-show="section.enabled && activeTab === section.platform"）。 */
-async function openPlatformTab(wrapper: VueWrapper, platform: string) {
-  const tab = wrapper.findAll('button.channel-tab')
-    .find(button => button.text() === `admin.groups.platforms.${platform}`)
-  expect(tab, `未找到平台 ${platform} 的 tab`).toBeDefined()
-  await tab!.trigger('click')
+async function mountRules(channel: Channel) {
+  const groups = await getAllGroups()
+  return mount(ChannelRules, {
+    props: { channel, groups, platform: 'openai' },
+    global: { stubs: {
+      BaseDialog: defineComponent({ template: '<section><slot /><slot name="footer" /></section>' }),
+      ConfirmDialog: ConfirmDialogStub, PricingEntryCard: PricingEntryCardStub, Icon: true, Toggle: true
+    } }
+  })
+}
+async function reviewRules(wrapper: VueWrapper) {
+  await wrapper.get('#price-rules-form').trigger('submit')
+  await flushPromises()
+}
+async function saveRules(wrapper: VueWrapper) {
+  await reviewRules(wrapper)
+  expect(updateChannel).not.toHaveBeenCalled()
+  await wrapper.get('.confirm-ok').trigger('click')
   await flushPromises()
 }
 
@@ -226,94 +236,230 @@ describe('ChannelsView 渠道定价保存守卫', () => {
     vi.useRealTimers()
   })
 
-  it('取消勾选平台后保存：弹出确认框，不直接提交', async () => {
-    const channel = channelFixture()
-    listChannels.mockResolvedValue({ items: [channel], total: 1 })
-
+  it('已有渠道提供对应的价格中心入口，打开草稿时不跳转', async () => {
+    listChannels.mockResolvedValue({ items: [channelFixture()], total: 1 })
     const wrapper = mountView()
-    await openEditDialog(wrapper)
-
-    // 取消勾选 openai（该渠道的定价全部挂在这个平台上）
-    await platformCheckbox(wrapper, 'openai').setValue(false)
     await flushPromises()
-
-    // 界面上应提示「这些平台的定价会被丢弃」
-    expect(wrapper.text()).toContain('admin.channels.form.droppedPricingWarning')
-    // 定价卡片随之隐藏（v-show，仍在 DOM 但不可见）
-    expect(visiblePricingEntries(wrapper)).toHaveLength(0)
-
-    await submitForm(wrapper)
-
-    // 只是弹确认框，没有发请求
-    expect(wrapper.find('.confirm-stub').exists()).toBe(true)
+    const selector = '[data-testid="channel-price-center"]'
+    expect(wrapper.get(selector).attributes('href')).toBe('/admin/price-center?channel=3')
+    await openEditDialog(wrapper)
+    expect(wrapper.find(selector).exists()).toBe(false)
     expect(updateChannel).not.toHaveBeenCalled()
-    expect(wrapper.find('.confirm-stub').attributes('data-message'))
-      .toContain('admin.channels.form.clearPricingMessage')
+    wrapper.unmount()
   })
 
-  it('确认清空后才提交，并显式带上 clear_model_pricing', async () => {
-    const channel = channelFixture()
+  it('跨平台分组按实际采购平台展示，保存保留原优先级及采购分时', async () => {
+    const pricing = pricingFixture(['cost-model'])
+    pricing.time_pricing = {
+      timezone: 'Asia/Shanghai', weekdays_only: true,
+      periods: [{ start_time: '09:00', end_time: '10:00:05', multiplier: 0.75 }],
+    }
+    const channel = channelFixture({
+      group_ids: [143, 142],
+      model_pricing: [{ ...pricingFixture(['sale-model']), platform: 'anthropic' }],
+      account_stats_pricing_rules: [
+        { name: '采购价', group_ids: [143, 142], account_ids: [], pricing: [pricing] },
+        { name: '现有手工规则', group_ids: [143], account_ids: [], pricing: [{ ...pricingFixture(['alt']), platform: 'anthropic' }] },
+      ],
+    })
     listChannels.mockResolvedValue({ items: [channel], total: 1 })
-
-    const wrapper = mountView()
-    await openEditDialog(wrapper)
-    await platformCheckbox(wrapper, 'openai').setValue(false)
-    await flushPromises()
-    await submitForm(wrapper)
-
-    await wrapper.find('.confirm-ok').trigger('click')
-    await flushPromises()
-
+    getAllGroups.mockResolvedValue([
+      { id: 143, name: 'Claude', platform: 'anthropic', status: 'active' },
+      { id: 142, name: '国模订阅', platform: 'composite', status: 'active' },
+    ])
+    const wrapper = await mountRules(channel)
+    expect(visiblePricingEntries(wrapper).map(card => card.text())).toEqual(['cost-model'])
+    const card = wrapper.findAllComponents(PricingEntryCardStub).find(c => c.text() === 'cost-model')!
+    expect(card.props('enableTimePricing')).toBe(true)
+    expect(card.props('entry').time_pricing.periods[0]).toEqual({
+      start_time: '09:00:00', end_time: '10:00:05', multiplier: '0.75',
+    })
+    card.vm.$emit('update', { ...card.props('entry'), output_price: 18 })
+    await saveRules(wrapper)
     const body = lastUpdateBody()
-    expect(body.model_pricing).toEqual([])
-    expect(body.clear_model_pricing).toBe(true)
-    // 确认清空后弹窗关闭、请求成功
-    expect(wrapper.find('.confirm-stub').exists()).toBe(false)
-    expect(showSuccess).toHaveBeenCalled()
+    expect(body.account_stats_pricing_rules).toMatchObject([
+      {
+        name: '采购价', group_ids: [143, 142], pricing: [{
+          platform: 'openai', input_price: 3e-6,
+          time_pricing: {
+            timezone: 'Asia/Shanghai', weekdays_only: true,
+            periods: [{ start_time: '09:00', end_time: '10:00:05', multiplier: 0.75 }],
+          },
+        }],
+      },
+      { name: '现有手工规则', pricing: [{ platform: 'anthropic', time_pricing: null }] },
+    ])
+    expect(body).not.toHaveProperty('model_pricing')
+    wrapper.unmount()
   })
 
-  it('取消确认：完全不提交', async () => {
-    const channel = channelFixture()
+  it('账号采购时段重叠时保留草稿，修正后保存独立倍率', async () => {
+    const channel = channelFixture({
+      account_stats_pricing_rules: [
+        { name: '账号价格', group_ids: [], account_ids: [1], pricing: [pricingFixture(['upstream'])] },
+      ],
+    })
     listChannels.mockResolvedValue({ items: [channel], total: 1 })
-
-    const wrapper = mountView()
-    await openEditDialog(wrapper)
-    await platformCheckbox(wrapper, 'openai').setValue(false)
-    await flushPromises()
-    await submitForm(wrapper)
-
-    await wrapper.find('.confirm-cancel').trigger('click')
-    await flushPromises()
-
+    const wrapper = await mountRules(channel)
+    const card = wrapper.findAllComponents(PricingEntryCardStub).find(c => c.text() === 'upstream')!
+    const period = { start_time: '09:00:00', end_time: '12:00:00', multiplier: '1.25' }
+    const entry = card.props('entry')
+    const schedule = { timezone: 'Asia/Shanghai', weekdays_only: false, periods: [period, period] }
+    card.vm.$emit('update', { ...entry, time_pricing: schedule })
+    await reviewRules(wrapper)
     expect(updateChannel).not.toHaveBeenCalled()
-    expect(wrapper.find('.confirm-stub').exists()).toBe(false)
-    // 表单仍然开着，用户可继续修改
-    expect(wrapper.find('form#channel-form').exists()).toBe(true)
+    expect(showError).toHaveBeenCalledWith(expect.stringContaining('admin.channels.timePricingValidation.overlap'))
+    expect(card.isVisible()).toBe(true)
+    card.vm.$emit('update', { ...entry, time_pricing: { ...schedule, periods: [period] } })
+    await saveRules(wrapper)
+    expect(lastUpdateBody().account_stats_pricing_rules).toMatchObject([{
+      account_ids: [1], group_ids: [],
+      pricing: [{ platform: 'openai', time_pricing: { periods: [{ multiplier: 1.25 }] } }],
+    }])
+    wrapper.unmount()
   })
 
-  it('平台保持勾选：正常提交全部定价，且不带任何 clear 标记', async () => {
-    const channel = channelFixture()
+  it('取消勾选平台后不提交任何价格或清空标志', async () => {
+    const channel = channelFixture({
+      model_pricing: [pricingFixture(['sale']), { ...pricingFixture(['legacy']), platform: 'archived' }],
+      account_stats_pricing_rules: [{ name: '采购', group_ids: [], account_ids: [1], pricing: [pricingFixture(['cost'])] }],
+      apply_pricing_to_account_stats: true
+    })
     listChannels.mockResolvedValue({ items: [channel], total: 1 })
-
     const wrapper = mountView()
     await openEditDialog(wrapper)
-    // 定价卡片只在对应平台 tab 下可见
-    await openPlatformTab(wrapper, 'openai')
-    expect(visiblePricingEntries(wrapper)).toHaveLength(2)
-
+    expect(wrapper.find('[data-testid="platform-domestic-price"]').exists()).toBe(false)
+    expect(wrapper.find('.pricing-entry').exists()).toBe(false)
+    await platformCheckbox(wrapper, 'openai').setValue(false)
     await submitForm(wrapper)
-
-    expect(wrapper.find('.confirm-stub').exists()).toBe(false)
-
     const body = lastUpdateBody()
-    const pricing = body.model_pricing as ChannelModelPricing[]
-    expect(pricing).toHaveLength(2)
-    expect(pricing.map(p => p.models[0]).sort()).toEqual(['glm-5.3', 'kimi-k3'])
-    // 关键：省略 clear_* 键，而不是传 false
-    expect('clear_model_pricing' in body).toBe(false)
-    expect('clear_account_stats_pricing_rules' in body).toBe(false)
-    // 未触发「已取消勾选」警告
-    expect(wrapper.text()).not.toContain('admin.channels.form.droppedPricingWarning')
+    expect(Object.keys(body).filter(k => k.includes('pricing'))).toEqual([])
+    expect(body.group_ids).toEqual([])
+    wrapper.unmount()
+  })
+
+  it('最后一条售价只有在确认清空后才提交，取消保留草稿，版本不丢精度', async () => {
+    const version = '2026-12-20T00:00:00.123456Z'
+    const channel = channelFixture({ version, model_pricing: [pricingFixture(['sale'])] })
+    const wrapper = await mountRules(channel)
+    wrapper.getComponent(PricingEntryCardStub).vm.$emit('remove')
+    await reviewRules(wrapper)
+    expect(wrapper.get('.confirm-stub').attributes('data-message')).toContain('清空')
+    await wrapper.get('.confirm-cancel').trigger('click')
+    expect(updateChannel).not.toHaveBeenCalled()
+    await saveRules(wrapper)
+    expect(lastUpdateBody()).toEqual({ version, model_pricing: [], clear_model_pricing: true })
+    expect(channel.model_pricing).toHaveLength(1)
+    wrapper.unmount()
+  })
+
+  it('只清除最后一条采购规则，不提交模型售价、开关、路由或绑定', async () => {
+    const channel = channelFixture({
+      apply_pricing_to_account_stats: true,
+      account_stats_pricing_rules: [{ name: '采购', group_ids: [], account_ids: [1], pricing: [pricingFixture(['cost'])] }]
+    })
+    const wrapper = await mountRules(channel)
+    await wrapper.findAll('button').find(button => button.text() === 'common.delete')!.trigger('click')
+    await saveRules(wrapper)
+    expect(lastUpdateBody()).toEqual({ account_stats_pricing_rules: [], clear_account_stats_pricing_rules: true })
+    wrapper.unmount()
+  })
+
+  it('账号成本回退开关单独提交 false，并保留已有采购配置', async () => {
+    const channel = channelFixture({
+      apply_pricing_to_account_stats: true,
+      account_stats_pricing_rules: [{ name: '采购', group_ids: [142], account_ids: [], pricing: [pricingFixture(['buy'])] }]
+    })
+    const wrapper = await mountRules(channel)
+    wrapper.getComponent({ name: 'Toggle' }).vm.$emit('update:modelValue', false)
+    await saveRules(wrapper)
+    expect(lastUpdateBody()).toEqual({ apply_pricing_to_account_stats: false })
+    wrapper.unmount()
+  })
+
+  it('只编辑当前平台的单价，不格式化高精度旧价格，不丢失清单外平台', async () => {
+    const a = { ...pricingFixture(['first']), input_price: 1.002433215625678e-8, fast_multiplier: 0 }
+    const archived = { ...pricingFixture(['legacy']), platform: 'vendor-archived' }
+    const channel = channelFixture({ model_pricing: [archived, a] })
+    const wrapper = await mountRules(channel)
+    const card = wrapper.getComponent(PricingEntryCardStub)
+    card.vm.$emit('update', { ...card.props('entry'), fast_multiplier: 2 })
+    await saveRules(wrapper)
+    expect(lastUpdateBody()).toEqual({ model_pricing: [archived, { ...a, fast_multiplier: 2 }] })
+    wrapper.unmount()
+  })
+
+  it('快配只写草稿，核对后提交选中的分时价并保留其他单价和绑定', async () => {
+    const channel = channelFixture({
+      group_ids: [142, 148],
+      model_pricing: [pricingFixture(['glm-5.3', 'DeepSeek-V4-Flash']), pricingFixture(['kimi-k3'])]
+    })
+    listChannels.mockResolvedValue({ items: [channel], total: 1 })
+    const wrapper = await mountRules(channel)
+    await wrapper.get('[data-testid="platform-domestic-price"]').trigger('click')
+    const apply = wrapper.get('[data-testid="apply-domestic"]')
+    const confirm = wrapper.get('[data-testid="ack-price"]')
+    expect(wrapper.findAll('.quote')).toHaveLength(1)
+    expect(apply.attributes('disabled')).toBeDefined()
+    await confirm.setValue(true)
+    await wrapper.get('[data-testid="peak-factor"]').setValue('1.50')
+    expect(apply.attributes('disabled')).toBeDefined()
+    await confirm.setValue(true)
+    await apply.trigger('click')
+    expect(updateChannel).not.toHaveBeenCalled()
+    await saveRules(wrapper)
+    const body = lastUpdateBody()
+    expect(body).not.toHaveProperty('group_ids')
+    const prices = body.model_pricing as ChannelModelPricing[]
+    expect(prices).toHaveLength(3)
+    expect(prices[0]).toMatchObject({ models: ['glm-5.3'], input_price: 3e-6, time_pricing: null })
+    expect(prices[1]).toMatchObject({
+      models: ['DeepSeek-V4-Flash'], input_price: 1.5e-7, output_price: 6e-7, cache_read_price: 3e-9,
+      cache_write_price: 3.75e-6, time_pricing: { weekdays_only: true,
+        periods: [{ multiplier: 1.5, start_time: '09:00:00' }, { multiplier: 1.5, start_time: '14:00:00' }] }
+    })
+    expect(prices[2]).toMatchObject({ models: ['kimi-k3'], input_price: 3e-6, time_pricing: null })
+    wrapper.unmount()
+  })
+
+  it('已有分组缺失时禁止用不完整数据覆盖绑定', async () => {
+    listChannels.mockResolvedValue({ items: [channelFixture({ group_ids: [142, 888] })], total: 1 })
+    const wrapper = mountView()
+    await openEditDialog(wrapper)
+    expect(wrapper.find('form#channel-form').exists()).toBe(false)
+    expect(showError).toHaveBeenCalled()
+    expect(updateChannel).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('分组优先定价需核对，取消快配不会修改原始规则', async () => {
+    const channel = channelFixture()
+    listChannels.mockResolvedValue({ items: [channel], total: 1 })
+    getAllGroups.mockResolvedValue([{ id: 142, name: '国模订阅', platform: 'composite',
+      model_pricing: [{ models: ['deepseek-*'] }] }])
+    const wrapper = await mountRules(channel)
+    await wrapper.get('[data-testid="platform-domestic-price"]').trigger('click')
+    expect(wrapper.get('[data-testid="domestic-pricing"]').text()).toContain('分组定价优先')
+    expect(wrapper.get('[data-testid="apply-domestic"]').attributes('disabled')).toBeDefined()
+    await wrapper.findAll('button').find(b => b.text() === '取消')!.trigger('click')
+    expect(wrapper.find('[data-testid="domestic-pricing"]').exists()).toBe(false)
+    await reviewRules(wrapper)
+    expect(updateChannel).not.toHaveBeenCalled()
+    expect(channel.model_pricing.map(p => p.models[0])).toEqual(['glm-5.3', 'kimi-k3'])
+    wrapper.unmount()
+  })
+
+  it('按原始微秒精度提交打开编辑框时的渠道版本', async () => {
+    const version = '2026-08-20T15:30:10.123456Z'
+    const channel = channelFixture({ version })
+    listChannels.mockResolvedValue({ items: [channel], total: 1 })
+    const wrapper = mountView()
+    await openEditDialog(wrapper)
+    channel.version = '2026-08-20T15:30:10.123457Z'
+    await wrapper.get('form#channel-form input[type="text"]').setValue('新名称')
+    await submitForm(wrapper)
+    expect(lastUpdateBody()).toEqual({ version, name: '新名称' })
+    wrapper.unmount()
   })
 
   it('渠道本来就没有定价：省略 model_pricing 字段，不下发空数组', async () => {
@@ -322,6 +468,7 @@ describe('ChannelsView 渠道定价保存守卫', () => {
 
     const wrapper = mountView()
     await openEditDialog(wrapper)
+    await wrapper.get('form#channel-form input[type="text"]').setValue('尚未定价')
     await submitForm(wrapper)
 
     expect(wrapper.find('.confirm-stub').exists()).toBe(false)
@@ -333,40 +480,7 @@ describe('ChannelsView 渠道定价保存守卫', () => {
     expect('account_stats_pricing_rules' in body).toBe(false)
   })
 
-  it('渠道持有平台清单外的定价：提示装不下，并在提交前确认', async () => {
-    const channel = channelFixture({
-      model_pricing: [
-        pricingFixture(['glm-5.3']),
-        { ...pricingFixture(['legacy-model']), platform: 'platform-removed-from-catalog' }
-      ]
-    })
-    listChannels.mockResolvedValue({ items: [channel], total: 1 })
-
-    const wrapper = mountView()
-    await openEditDialog(wrapper)
-
-    // 界面提示有装不下的条目
-    expect(wrapper.text()).toContain('admin.channels.form.unloadablePricingWarning')
-
-    await submitForm(wrapper)
-
-    // 不能静默丢弃：先弹确认
-    expect(wrapper.find('.confirm-stub').exists()).toBe(true)
-    expect(wrapper.find('.confirm-stub').attributes('data-message'))
-      .toContain('admin.channels.form.unloadablePricingMessage')
-    expect(updateChannel).not.toHaveBeenCalled()
-
-    await wrapper.find('.confirm-ok').trigger('click')
-    await flushPromises()
-
-    // 确认后按「全量替换」下发剩下那一条；后端非空数组即整体替换，
-    // 装不下的条目自然被移除，无需再带 clear_* 标记。
-    const body = lastUpdateBody()
-    expect(body.model_pricing).toHaveLength(1)
-    expect('clear_model_pricing' in body).toBe(false)
-  })
-
-  it('新建渠道时仍下发 model_pricing 数组（无全量替换风险）', async () => {
+  it('新建渠道不投递任何价格字段', async () => {
     const channel = channelFixture()
     listChannels.mockResolvedValue({ items: [channel], total: 1 })
 
@@ -377,6 +491,7 @@ describe('ChannelsView 渠道定价保存守卫', () => {
     await createButton!.trigger('click')
     await flushPromises()
 
+    expect(wrapper.find('[data-testid="channel-price-center"]').exists()).toBe(false)
     await wrapper.find('form#channel-form input[type="text"]').setValue('新渠道')
     await flushPromises()
 
@@ -386,7 +501,7 @@ describe('ChannelsView 渠道定价保存守卫', () => {
     expect(wrapper.find('.confirm-stub').exists()).toBe(false)
     expect(createChannel).toHaveBeenCalledTimes(1)
     const body = createChannel.mock.calls[0][0] as Record<string, unknown>
-    expect(Array.isArray(body.model_pricing)).toBe(true)
+    expect(body).not.toHaveProperty('model_pricing')
     expect('clear_model_pricing' in body).toBe(false)
   })
 })

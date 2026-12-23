@@ -1,6 +1,6 @@
 <template>
   <UserWorkspaceLayout>
-    <div class="flex min-h-[calc(100vh-8rem)] flex-col gap-4 xl:h-[calc(100vh-8rem)] xl:min-h-0 xl:overflow-hidden">
+    <div class="flex min-h-[calc(var(--studio-content-height)-4rem)] flex-col gap-4 xl:h-[calc(var(--studio-content-height)-4rem)] xl:min-h-0 xl:overflow-hidden">
       <section class="card p-4">
         <div class="flex flex-col gap-3 lg:flex-row lg:items-center lg:justify-between">
           <div class="flex min-w-0 flex-1 flex-wrap items-center gap-3">

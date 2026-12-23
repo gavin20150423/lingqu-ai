@@ -126,7 +126,7 @@ func TestXiaoVideoPersistsCompletedContentToOSSBeforeServingIt(t *testing.T) {
 		Amount: 1, Currency: "USD", SettlementStatus: "captured", StorageRequested: true,
 		UpstreamResponse: []byte(`{"status":"completed"}`), CreatedAt: time.Now(), UpdatedAt: time.Now(),
 	}
-	accounts := &videoAccountRepoStub{accounts: []Account{videoTestAccount(42, 7, "https://upstream.example.test/v1")}}
+	accounts := &videoAccountRepoStub{accounts: []Account{historicalNativeVideoTestAccount(42, 7, "https://upstream.example.test/v1")}}
 	upstreamCalls := 0
 	upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 		require.Equal(t, int64(42), accountID)

@@ -40,7 +40,6 @@ func ProvideAdminHandlers(
 	tlsFingerprintProfileHandler *admin.TLSFingerprintProfileHandler,
 	pluginHandler *admin.PluginHandler,
 	apiKeyHandler *admin.AdminAPIKeyHandler,
-	scheduledTestHandler *admin.ScheduledTestHandler,
 	channelHandler *admin.ChannelHandler,
 	channelMonitorHandler *admin.ChannelMonitorHandler,
 	channelMonitorTemplateHandler *admin.ChannelMonitorRequestTemplateHandler,
@@ -91,7 +90,6 @@ func ProvideAdminHandlers(
 		TLSFingerprintProfile:  tlsFingerprintProfileHandler,
 		Plugin:                 pluginHandler,
 		APIKey:                 apiKeyHandler,
-		ScheduledTest:          scheduledTestHandler,
 		Channel:                channelHandler,
 		ChannelMonitor:         channelMonitorHandler,
 		ChannelMonitorTemplate: channelMonitorTemplateHandler,
@@ -224,6 +222,7 @@ func ProvideHandlers(
 	batchImageHandler *BatchImageHandler,
 	xiaoVideoHandler *XiaoVideoHandler,
 	videoWorkbenchHandler *VideoWorkbenchHandler,
+	mediaLibraryHandler *MediaLibraryHandler,
 	communityHandler *CommunityHandler,
 	_ *service.IdempotencyCoordinator,
 	_ *service.IdempotencyCleanupService,
@@ -260,6 +259,7 @@ func ProvideHandlers(
 		BatchImage:       batchImageHandler,
 		XiaoVideo:        xiaoVideoHandler,
 		VideoWorkbench:   videoWorkbenchHandler,
+		MediaLibrary:     mediaLibraryHandler,
 		Community:        communityHandler,
 	}
 }
@@ -296,6 +296,7 @@ var ProviderSet = wire.NewSet(
 	ProvideBatchImageHandler,
 	NewXiaoVideoHandler,
 	NewVideoWorkbenchHandler,
+	NewMediaLibraryHandler,
 	NewCommunityHandler,
 
 	// Admin handlers
@@ -328,7 +329,6 @@ var ProviderSet = wire.NewSet(
 	admin.NewTLSFingerprintProfileHandler,
 	admin.NewPluginHandler,
 	admin.NewAdminAPIKeyHandler,
-	admin.NewScheduledTestHandler,
 	admin.NewChannelHandler,
 	admin.NewChannelMonitorHandler,
 	admin.NewChannelMonitorRequestTemplateHandler,

@@ -183,7 +183,7 @@ func (s *PaymentConfigService) CreatePlan(ctx context.Context, req CreatePlanReq
 		return nil, err
 	}
 	if req.Entitlements != nil {
-		plan.Entitlements = make(map[string]interface{}, len(req.Entitlements))
+		plan.Entitlements = make(map[string]any, len(req.Entitlements))
 		for key, value := range req.Entitlements {
 			plan.Entitlements[key] = value
 		}
@@ -256,7 +256,7 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 		return nil, err
 	}
 	if req.Entitlements != nil {
-		plan.Entitlements = make(map[string]interface{}, len(req.Entitlements))
+		plan.Entitlements = make(map[string]any, len(req.Entitlements))
 		for key, value := range req.Entitlements {
 			plan.Entitlements[key] = value
 		}
@@ -267,7 +267,7 @@ func (s *PaymentConfigService) UpdatePlan(ctx context.Context, id int64, req Upd
 	return plan, nil
 }
 
-func persistPlanEntitlements(ctx context.Context, client *dbent.Client, planID int64, values map[string]interface{}) error {
+func persistPlanEntitlements(ctx context.Context, client *dbent.Client, planID int64, values map[string]any) error {
 	if client == nil || planID <= 0 || values == nil {
 		return nil
 	}

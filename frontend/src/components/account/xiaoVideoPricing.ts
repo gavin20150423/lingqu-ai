@@ -2,6 +2,8 @@ export interface XiaoVideoPricingRule {
   model: string
   resolution: string
   billing_unit?: 'per_second' | 'per_request'
+  cost_per_unit?: number | ''
+  // Keep historical amounts for migration. Customer prices are maintained separately.
   price_per_second: number
   audio_price_per_second: number
   default_resolution: boolean
@@ -17,6 +19,7 @@ export type XiaoVideoPricingValidationCode =
   | 'required'
   | 'modelRequired'
   | 'resolutionRequired'
+  | 'costInvalid'
   | 'priceInvalid'
   | 'audioPriceInvalid'
   | 'durationInvalid'
@@ -28,11 +31,23 @@ export function createXiaoVideoPricingRule(): XiaoVideoPricingRule {
   return {
     model: '',
     resolution: '',
+    cost_per_unit: '',
     price_per_second: 0,
     audio_price_per_second: 0,
     default_resolution: true,
     default_duration: 4
   }
+}
+
+export function isEmptyVideoRule(rule: XiaoVideoPricingRule): boolean {
+  return !rule.model.trim() && !rule.resolution.trim() &&
+    (rule.cost_per_unit == null || rule.cost_per_unit === '') &&
+    rule.price_per_second === 0 && rule.audio_price_per_second === 0
+}
+
+function readUnitCost(value: unknown): number | '' {
+  if (value == null || (typeof value === 'string' && !value.trim())) return ''
+  return typeof value === 'number' || typeof value === 'string' ? Number(value) : Number.NaN
 }
 
 export function readXiaoVideoPricing(value: unknown): XiaoVideoPricingRule[] {
@@ -44,6 +59,7 @@ export function readXiaoVideoPricing(value: unknown): XiaoVideoPricingRule[] {
       model: typeof record.model === 'string' ? record.model : '',
       resolution: typeof record.resolution === 'string' ? record.resolution : '',
       ...(normalizeBillingUnit(record.billing_unit) === 'per_request' ? { billing_unit: 'per_request' as const } : {}),
+      cost_per_unit: readUnitCost(record.cost_per_unit),
       price_per_second: Number(record.price_per_second ?? 0),
       audio_price_per_second: Number(record.audio_price_per_second ?? 0),
       default_resolution: record.default_resolution === true,
@@ -58,6 +74,7 @@ export function normalizeXiaoVideoPricing(rules: XiaoVideoPricingRule[]): XiaoVi
     model: rule.model.trim(),
     resolution: rule.resolution.trim(),
     ...(normalizeBillingUnit(rule.billing_unit) === 'per_request' ? { billing_unit: 'per_request' as const } : {}),
+    ...(rule.cost_per_unit == null || rule.cost_per_unit === '' ? {} : { cost_per_unit: Number(rule.cost_per_unit) }),
     price_per_second: Number(rule.price_per_second),
     audio_price_per_second: Number(rule.audio_price_per_second),
     default_resolution: rule.default_resolution === true,
@@ -82,7 +99,9 @@ export function validateXiaoVideoPricing(
     const resolution = rule.resolution.trim()
     if (!model) return 'modelRequired'
     if (!resolution) return 'resolutionRequired'
-    if (!Number.isFinite(Number(rule.price_per_second)) || Number(rule.price_per_second) < 0) {
+    const cost = rule.cost_per_unit
+    if (cost != null && cost !== '' && (!Number.isFinite(cost) || cost < 0)) return 'costInvalid'
+    if (!Number.isFinite(rule.price_per_second) || rule.price_per_second < 0) {
       return 'priceInvalid'
     }
     if (!Number.isFinite(Number(rule.audio_price_per_second)) || Number(rule.audio_price_per_second) < 0) {

@@ -367,16 +367,26 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		router.ServeHTTP(w1, req1)
 		require.Equal(t, http.StatusOK, w1.Code)
 
-		// A stale validator must not produce 304 because the CSP nonce changes on
-		// every request and the cached browser body would contain the old nonce.
+		etag := w1.Header().Get("ETag")
+		require.NotEmpty(t, etag)
+		// Only an exact match can reuse a document without a nonce.
 		w2 := httptest.NewRecorder()
 		req2 := httptest.NewRequest(http.MethodGet, "/", nil)
 		req2.Header.Set("If-None-Match", `"stale-html"`)
 		router.ServeHTTP(w2, req2)
 
-		assert.Equal(t, http.StatusNotModified, w2.Code)
-		assert.Empty(t, w2.Body.String())
+		assert.Equal(t, http.StatusOK, w2.Code)
+		assert.NotEmpty(t, w2.Body.String())
 		assertNoStoreHTMLHeaders(t, w2.Header())
+
+		w3 := httptest.NewRecorder()
+		req3 := httptest.NewRequest(http.MethodGet, "/", nil)
+		req3.Header.Set("If-None-Match", etag)
+		router.ServeHTTP(w3, req3)
+		assert.Equal(t, http.StatusNotModified, w3.Code)
+		assert.Empty(t, w3.Body.String())
+		assert.Equal(t, etag, w3.Header().Get("ETag"))
+		assertNoStoreHTMLHeaders(t, w3.Header())
 	})
 
 	t.Run("serves_fresh_html_when_cached_nonce_is_stale", func(t *testing.T) {
@@ -398,7 +408,8 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		req1 := httptest.NewRequest(http.MethodGet, "/", nil)
 		req1.Header.Set("X-Test-Nonce", "first-nonce")
 		router.ServeHTTP(w1, req1)
-		etag := w1.Header().Get("ETag")
+		require.Empty(t, w1.Header().Get("ETag"))
+		etag := server.cache.Get().ETag
 		require.NotEmpty(t, etag)
 		assert.Contains(t, w1.Body.String(), `nonce="first-nonce"`)
 
@@ -411,6 +422,7 @@ func TestFrontendServer_ServeIndexHTML(t *testing.T) {
 		router.ServeHTTP(w2, req2)
 
 		assert.Equal(t, http.StatusOK, w2.Code)
+		assert.Empty(t, w2.Header().Get("ETag"))
 		assert.Contains(t, w2.Body.String(), `nonce="second-nonce"`)
 		assert.NotContains(t, w2.Body.String(), `nonce="first-nonce"`)
 		assertNoStoreHTMLHeaders(t, w2.Header())
@@ -734,6 +746,9 @@ func TestFrontendServer_Middleware(t *testing.T) {
 			"/users/123",
 			"/settings/profile",
 			"/video-workbench",
+			"/videos",
+			"/videos?tab=edit",
+			"/videos?tab=story",
 			"/videos/history",
 		}
 
@@ -815,7 +830,7 @@ func TestFrontendServer_Middleware(t *testing.T) {
 		assert.NotContains(t, w.Body.String(), "window.__APP_CONFIG__")
 	})
 
-	t.Run("serves_ai_creation_directory_index", func(t *testing.T) {
+	t.Run("redirects_retired_creation_directory_to_images", func(t *testing.T) {
 		provider := &mockSettingsProvider{
 			settings: map[string]string{"test": "value"},
 		}
@@ -832,13 +847,18 @@ func TestFrontendServer_Middleware(t *testing.T) {
 
 		assert.Equal(t, http.StatusOK, w.Code)
 		assert.Contains(t, w.Header().Get("Content-Type"), "text/html")
-		assert.Contains(t, w.Body.String(), `src="/ai-creation/config.js"`)
+		assert.Contains(t, w.Body.String(), `content="0; url=/images"`)
+		assert.NotContains(t, w.Body.String(), `src="/ai-creation/config.js"`)
 		assert.NotContains(t, w.Body.String(), "window.__APP_CONFIG__")
 	})
 
 }
 
 func TestEmbeddedFrontendBypassesBareVideoAPIRoutes(t *testing.T) {
+	require.True(t, bypassFrontendRequest(httptest.NewRequest(http.MethodPost, "/videos", nil)))
+	require.False(t, bypassFrontendRequest(httptest.NewRequest(http.MethodGet, "/videos?tab=edit", nil)))
+	require.False(t, bypassFrontendRequest(httptest.NewRequest(http.MethodHead, "/videos", nil)))
+	require.True(t, bypassFrontendRequest(httptest.NewRequest(http.MethodGet, "/videos/request-123/content", nil)))
 	for _, path := range []string{
 		"/videos/generations",
 		"/videos/edits",
@@ -958,7 +978,7 @@ func TestServeEmbeddedFrontend(t *testing.T) {
 		router := gin.New()
 		router.Use(middleware)
 
-		spaPaths := []string{"/ai-creation", "/dashboard", "/users/123", "/settings", "/video-workbench", "/videos/history"}
+		spaPaths := []string{"/ai-creation", "/dashboard", "/users/123", "/settings", "/video-workbench", "/videos", "/videos?tab=story", "/videos/history"}
 
 		for _, path := range spaPaths {
 			t.Run(path, func(t *testing.T) {

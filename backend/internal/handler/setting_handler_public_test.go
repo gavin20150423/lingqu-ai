@@ -53,6 +53,32 @@ func (s *settingHandlerPublicRepoStub) Delete(ctx context.Context, key string) e
 	panic("unexpected Delete call")
 }
 
+func TestSettingHandler_GetPublicSettings_ExposesConfiguredUserMenu(t *testing.T) {
+	gin.SetMode(gin.TestMode)
+	for _, tt := range []struct{ name, raw, want string }{
+		{"native and new entries", `{"visibility":{"chat":false,"media-library":false,"billing":true},"order":["videos","purchase","subscription-plans"],"private":"ignored"}`, `{"visibility":{"chat":false,"media-library":false,"billing":true},"order":["videos","purchase","subscription-plans"]}`},
+		{"old install", "", "{}"},
+		{"invalid JSON", "not JSON", "{}"},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			repo := &settingHandlerPublicRepoStub{values: map[string]string{service.SettingKeyUserMenuConfig: tt.raw}}
+			h := NewSettingHandler(service.NewSettingService(repo, &config.Config{}), "test-version")
+			recorder := httptest.NewRecorder()
+			c, _ := gin.CreateTestContext(recorder)
+			c.Request = httptest.NewRequest(http.MethodGet, "/api/v1/settings/public", nil)
+			h.GetPublicSettings(c)
+			require.Equal(t, http.StatusOK, recorder.Code)
+			var resp struct {
+				Data struct {
+					Menu json.RawMessage `json:"user_menu_config"`
+				} `json:"data"`
+			}
+			require.NoError(t, json.Unmarshal(recorder.Body.Bytes(), &resp))
+			require.JSONEq(t, tt.want, string(resp.Data.Menu))
+		})
+	}
+}
+
 func TestSettingHandler_GetPublicSettings_ExposesForceEmailOnThirdPartySignup(t *testing.T) {
 	gin.SetMode(gin.TestMode)
 

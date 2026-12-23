@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/tlsfingerprint"
 	"github.com/stretchr/testify/require"
 )
@@ -111,15 +112,35 @@ func (s *videoHTTPUpstreamStub) DoWithTLS(req *http.Request, proxyURL string, ac
 }
 
 type videoRepositoryStub struct {
-	media       map[string]*VideoMedia
-	jobs        map[string]*VideoJob
-	idempotency map[string]*VideoJob
-	balance     float64
-	frozen      float64
+	VideoTariffRepository
+	tariffs      []VideoTariff
+	stats        []VideoStability
+	media        map[string]*VideoMedia
+	jobs         map[string]*VideoJob
+	idempotency  map[string]*VideoJob
+	balance      float64
+	frozen       float64
+	reserveCalls int
+}
+
+func (r *videoRepositoryStub) ListVideoTariffs(context.Context) ([]VideoTariff, error) {
+	return r.tariffs, nil
+}
+func (r *videoRepositoryStub) VideoStabilityStats(context.Context, []int64) ([]VideoStability, error) {
+	return r.stats, nil
+}
+func testVideoTable(rules []XiaoVideoPricingRule) videoTariffTable {
+	r := rules[0]
+	return videoTariffTable{{r.Model, r.Resolution}: {r.Model, r.Resolution, "per_second", 0.75, 1}}
 }
 
 func newVideoRepositoryStub() *videoRepositoryStub {
+	prices := []VideoTariff{{"video-public", "720p", "per_second", 0.75, 1}, {"video-public", "1080p", "per_second", 1.25, 1}}
+	for _, model := range []string{"seedance-2.0", "seedance-2.0-fast", "seedance-2.0-mini", "customer-seedance"} {
+		prices = append(prices, VideoTariff{model, "480p", "per_second", 0.75, 1})
+	}
 	return &videoRepositoryStub{
+		tariffs:     prices,
 		media:       make(map[string]*VideoMedia),
 		jobs:        make(map[string]*VideoJob),
 		idempotency: make(map[string]*VideoJob),
@@ -142,7 +163,17 @@ func (r *videoRepositoryStub) GetMediaForOwner(_ context.Context, mediaID string
 	return &copy, nil
 }
 
+func (r *videoRepositoryStub) GetJobByIdempotency(_ context.Context, apiKeyID int64, key string) (*VideoJob, error) {
+	job := r.idempotency[strconv.FormatInt(apiKeyID, 10)+":"+key]
+	if job == nil {
+		return nil, ErrVideoResourceNotFound
+	}
+	copy := *job
+	return &copy, nil
+}
+
 func (r *videoRepositoryStub) ReserveJob(_ context.Context, reservation VideoJobReservation) (*VideoJob, bool, error) {
+	r.reserveCalls++
 	key := reservation.IdempotencyKey
 	scopedKey := strconv.FormatInt(reservation.Owner.APIKeyID, 10) + ":" + key
 	if key != "" {
@@ -277,6 +308,10 @@ func (r *videoRepositoryStub) ListJobsForOwner(_ context.Context, apiKeyID int64
 	return result, nil
 }
 
+func (r *videoRepositoryStub) ListVideoHistory(context.Context, int64, VideoHistoryFilter) (VideoHistoryPage, error) {
+	return VideoHistoryPage{}, errors.New("unexpected video history lookup")
+}
+
 func (r *videoRepositoryStub) ListActiveJobs(_ context.Context, _ int) ([]*VideoJob, error) {
 	return nil, nil
 }
@@ -333,7 +368,7 @@ func (r *videoRepositoryStub) UpdateJobAndSettle(_ context.Context, update Video
 	return &copy, nil
 }
 
-func videoTestAccount(id, groupID int64, baseURL string) Account {
+func historicalNativeVideoTestAccount(id, groupID int64, baseURL string) Account {
 	return Account{
 		ID:          id,
 		Name:        "video-upstream",
@@ -359,6 +394,12 @@ func videoTestAccount(id, groupID int64, baseURL string) Account {
 			},
 		},
 	}
+}
+
+func videoTestAccount(id, groupID int64, baseURL string) Account {
+	account := historicalNativeVideoTestAccount(id, groupID, baseURL)
+	account.Credentials[XiaoVideoProtocolCredentialKey] = XiaoVideoProtocolOpenAISora
+	return account
 }
 
 func seedanceVideoTestAccount(id, groupID int64, model string) Account {
@@ -426,170 +467,6 @@ func TestXiaoVideoOpenAISoraProtocolAdapter(t *testing.T) {
 	require.Equal(t, "CREDITS", normalized["currency"])
 }
 
-func TestXiaoVideoCustomJSONAdapterMapsProviderContract(t *testing.T) {
-	account := videoTestAccount(42, 7, "https://provider.example.test/api")
-	account.Credentials[XiaoVideoProtocolCredentialKey] = XiaoVideoProtocolCustomJSON
-	account.Credentials[XiaoVideoAdapterCredentialKey] = map[string]any{
-		"version": 1,
-		"auth":    map[string]any{"type": "header", "header": "X-API-Key", "prefix": "Token "},
-		"endpoints": map[string]any{
-			"models":  map[string]any{"method": "GET", "path": "/catalog"},
-			"create":  map[string]any{"method": "POST", "path": "/tasks"},
-			"status":  map[string]any{"method": "GET", "path": "/tasks/{job_id}"},
-			"content": map[string]any{"method": "GET", "path": "/tasks/{job_id}/file"},
-		},
-		"request": map[string]any{
-			"fields": map[string]any{"model": "engine", "prompt": "input.text", "duration": "input.seconds"},
-		},
-		"response": map[string]any{
-			"data_path":  "task",
-			"fields":     map[string]any{"job_id": "id", "status": "state", "result_url": "video.url"},
-			"status_map": map[string]any{"processing": "running", "done": "completed"},
-		},
-		"models": map[string]any{"items_path": "items", "id_path": "name"},
-	}
-	adapter, err := videoProviderAdapterForAccount(&account)
-	require.NoError(t, err)
-	endpoint, supported := adapter.Endpoint(videoOperationStatus, "task/one")
-	require.True(t, supported)
-	require.Equal(t, "/tasks/task%2Fone", endpoint.Path)
-	require.Equal(t, http.MethodGet, endpoint.Method)
-	require.Equal(t, "running", mustVideoStatus(t, adapter, []byte(`{"task":{"id":"job-1","state":"processing"}}`)))
-	body, err := adapter.RewriteCreate(&account, []byte(`{"model":"public","prompt":"waves","duration":4}`), "provider-model", "720p", 8)
-	require.NoError(t, err)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(body, &payload))
-	require.Equal(t, "provider-model", payload["engine"])
-	require.Equal(t, map[string]any{"text": "waves", "seconds": float64(8)}, payload["input"])
-	require.Equal(t, "Token provider-secret", customAdapterAuthHeader(t, adapter, "provider-secret"))
-	models, err := adapter.DecodeModels([]byte(`{"items":[{"name":"model-a"}]}`))
-	require.NoError(t, err)
-	require.Equal(t, "model-a", models[0]["id"])
-	resultURL, ok := adapter.ResultURL([]byte(`{"task":{"id":"job-1","state":"done","video":{"url":"https://cdn.example.test/video.mp4"}}}`))
-	require.True(t, ok)
-	require.Equal(t, "https://cdn.example.test/video.mp4", resultURL)
-}
-
-func TestXiaoVideoCTMOAIAdapterMapsSeedanceAndH3Contracts(t *testing.T) {
-	account := videoTestAccount(42, 7, "https://video.ctmoai.com")
-	account.Credentials[XiaoVideoProtocolCredentialKey] = XiaoVideoProtocolCTMOAI
-	adapter, err := videoProviderAdapterForAccount(&account)
-	require.NoError(t, err)
-	create, ok := adapter.Endpoint(videoOperationCreate, "")
-	require.True(t, ok)
-	require.Equal(t, http.MethodPost, create.Method)
-	require.Equal(t, "/v1/videos", create.Path)
-	status, ok := adapter.Endpoint(videoOperationStatus, "task/1")
-	require.True(t, ok)
-	require.Equal(t, "/v1/videos/task%2F1", status.Path)
-	models, err := adapter.DecodeModels([]byte(`{"data":[{"id":"minimax-h3-quantized-768p","resolution":"768p","durations_seconds":[4,10],"ratios":["16:9"],"max_images":4,"max_videos":0,"max_audios":0}]}`))
-	require.NoError(t, err)
-	require.Equal(t, map[string]any{"image": json.Number("4"), "video": json.Number("0"), "audio": json.Number("0")}, models[0]["max_references"])
-
-	body, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"A city at night","aspect_ratio":"16:9","guidances":{"image_reference":[{"image":{"url":"https://cdn.test/ref.jpg"}}]}}`), "minimax-h3-original-768p", "768p", 8)
-	require.NoError(t, err)
-	var payload map[string]any
-	require.NoError(t, json.Unmarshal(body, &payload))
-	require.Equal(t, "minimax-h3-original-768p", payload["model"])
-	require.Equal(t, float64(8), payload["seconds"])
-	require.Equal(t, "16:9", payload["aspect_ratio"])
-	require.Equal(t, "https://cdn.test/ref.jpg", payload["images"].([]any)[0])
-
-	cfBody, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"Animate this","guidances":{"image_reference":[{"image":{"url":"https://cdn.test/ref.jpg"}}]}}`), "minimax-h3-original-cf-4k", "4K", 6)
-	require.NoError(t, err)
-	var cfPayload map[string]any
-	require.NoError(t, json.Unmarshal(cfBody, &cfPayload))
-	require.Equal(t, "https://cdn.test/ref.jpg", cfPayload["input_reference"])
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Missing reference"}`), "minimax-h3-original-cf-4k", "4K", 6)
-	require.ErrorIs(t, err, ErrVideoOptionUnsupported)
-
-	fl2vBody, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"Transition","start_frame_url":"https://cdn.test/start.jpg","end_frame_url":"https://cdn.test/end.jpg"}`), "minimax-h3-original-768p", "768p", 5)
-	require.NoError(t, err)
-	var fl2vPayload map[string]any
-	require.NoError(t, json.Unmarshal(fl2vBody, &fl2vPayload))
-	require.Equal(t, "fl2v", fl2vPayload["workflow_id"])
-	require.Equal(t, []any{"https://cdn.test/start.jpg", "https://cdn.test/end.jpg"}, fl2vPayload["images"])
-
-	normalized, err := adapter.DecodeJob([]byte(`{"task_id":"task-1","status":"in_progress","seconds":8,"aspect_ratio":"16:9"}`))
-	require.NoError(t, err)
-	require.Equal(t, "task-1", normalized["job_id"])
-	require.Equal(t, "running", normalized["status"])
-
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Too long"}`), "minimax-h3-quantized-768p", "768p", 11)
-	require.ErrorIs(t, err, ErrVideoOptionUnsupported)
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Video reference","guidances":{"video_reference_base":[{"video":{"url":"https://cdn.test/ref.mp4"}}]}}`), "minimax-h3-quantized-768p", "768p", 8)
-	require.ErrorIs(t, err, ErrVideoOptionUnsupported)
-
-	// 2026-11-10 修复：只传首帧时也必须显式带 workflow_id=fl2v。
-	// 上游 §6.1 说只要 images 非空就自动落到「多参考图」工作流，§6.2 说首帧语义
-	// 必须显式 fl2v —— 此前只在「首帧+尾帧两张」时才设，单首帧会被静默降级成参考图。
-	startOnlyBody, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"From first frame","start_frame_url":"https://cdn.test/start.jpg"}`), "minimax-h3-original-768p", "768p", 4)
-	require.NoError(t, err)
-	var startOnlyPayload map[string]any
-	require.NoError(t, json.Unmarshal(startOnlyBody, &startOnlyPayload))
-	require.Equal(t, "fl2v", startOnlyPayload["workflow_id"])
-	require.Equal(t, []any{"https://cdn.test/start.jpg"}, startOnlyPayload["images"])
-
-	// image_url 是旧兼容字段，与显式 start_frame_url 互斥（对外契约 §6.3）。
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Both","image_url":"https://cdn.test/a.jpg","start_frame_url":"https://cdn.test/b.jpg"}`), "minimax-h3-original-768p", "768p", 4)
-	require.ErrorIs(t, err, ErrVideoRequestInvalid)
-
-	// 首尾帧与 guidances.image_reference 不能组合（对外契约 §6.3）。
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Mixed","start_frame_url":"https://cdn.test/a.jpg","guidances":{"image_reference":[{"image":{"url":"https://cdn.test/ref.jpg"}}]}}`), "minimax-h3-original-768p", "768p", 4)
-	require.ErrorIs(t, err, ErrVideoRequestInvalid)
-
-	// 只传尾帧仍然非法。
-	_, err = adapter.RewriteCreate(&account, []byte(`{"prompt":"Only end","end_frame_url":"https://cdn.test/e.jpg"}`), "minimax-h3-original-768p", "768p", 4)
-	require.ErrorIs(t, err, ErrVideoRequestInvalid)
-
-	// image_url 兼容路径保持原语义：单图进 images[]、不带 workflow_id（参考图而非首帧）。
-	legacyBody, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"Legacy ref","image_url":"https://cdn.test/legacy.jpg"}`), "minimax-h3-original-768p", "768p", 4)
-	require.NoError(t, err)
-	var legacyPayload map[string]any
-	require.NoError(t, json.Unmarshal(legacyBody, &legacyPayload))
-	require.Nil(t, legacyPayload["workflow_id"])
-	require.Equal(t, []any{"https://cdn.test/legacy.jpg"}, legacyPayload["images"])
-
-	// CF 模型：单张首帧走 images[] + fl2v（首帧语义），不是 input_reference（参考图语义）。
-	cfFl2vBody, err := adapter.RewriteCreate(&account, []byte(`{"prompt":"CF first frame","start_frame_url":"https://cdn.test/start.jpg"}`), "minimax-h3-original-cf-4k", "4K", 4)
-	require.NoError(t, err)
-	var cfFl2vPayload map[string]any
-	require.NoError(t, json.Unmarshal(cfFl2vBody, &cfFl2vPayload))
-	require.Equal(t, "fl2v", cfFl2vPayload["workflow_id"])
-	require.Equal(t, []any{"https://cdn.test/start.jpg"}, cfFl2vPayload["images"])
-	require.Nil(t, cfFl2vPayload["input_reference"])
-}
-
-func TestCTMOAIVideoAdapterDecodesUploadCollections(t *testing.T) {
-	adapter := ctmoaiVideoAdapter{}
-
-	for _, tc := range []struct {
-		name string
-		raw  string
-		want string
-	}{
-		{name: "canonical URL", raw: `{"url":"https://video.ctmoai.com/sd-media/images/direct.png"}`, want: "https://video.ctmoai.com/sd-media/images/direct.png"},
-		{name: "image collection", raw: `{"images":["https://video.ctmoai.com/sd-media/images/reference.png?date=2026-08-28"]}`, want: "https://video.ctmoai.com/sd-media/images/reference.png?date=2026-08-28"},
-		{name: "video collection", raw: `{"videos":["https://video.ctmoai.com/sd-media/videos/reference.mp4"]}`, want: "https://video.ctmoai.com/sd-media/videos/reference.mp4"},
-		{name: "audio collection", raw: `{"audios":["https://video.ctmoai.com/sd-media/audios/reference.mp3"]}`, want: "https://video.ctmoai.com/sd-media/audios/reference.mp3"},
-	} {
-		t.Run(tc.name, func(t *testing.T) {
-			decoded, err := adapter.DecodeUpload([]byte(tc.raw))
-			require.NoError(t, err)
-			require.Equal(t, tc.want, decoded["url"])
-			require.NotEmpty(t, decoded["media_id"])
-			require.Equal(t, "UPLOADED", decoded["type"])
-		})
-	}
-}
-
-func mustVideoStatus(t *testing.T, adapter videoProviderAdapter, raw []byte) string {
-	t.Helper()
-	value, err := adapter.DecodeJob(raw)
-	require.NoError(t, err)
-	return videoStringValue(value["status"])
-}
-
 func TestCTMOAIVideoAdapterMapsTransientAndTerminalStatuses(t *testing.T) {
 	adapter := ctmoaiVideoAdapter{}
 	for _, tc := range []struct {
@@ -605,14 +482,6 @@ func TestCTMOAIVideoAdapterMapsTransientAndTerminalStatuses(t *testing.T) {
 		require.NoError(t, err)
 		require.Equal(t, tc.want, normalized["status"], tc.status)
 	}
-}
-
-func customAdapterAuthHeader(t *testing.T, adapter videoProviderAdapter, apiKey string) string {
-	t.Helper()
-	req, err := http.NewRequest(http.MethodGet, "https://provider.example.test", nil)
-	require.NoError(t, err)
-	adapter.Authorize(req, apiKey)
-	return req.Header.Get("X-Api-Key")
 }
 
 func TestXiaoVideoOpenAISoraEndToEndCompatibility(t *testing.T) {
@@ -869,23 +738,14 @@ func TestXiaoVideoRejectsPromptParameterConflictsAndFrameImageMix(t *testing.T) 
 	require.ErrorIs(t, err, ErrVideoOptionUnsupported)
 }
 
-func TestXiaoVideoSeedanceAudioReachesUpstream(t *testing.T) {
+func TestXiaoVideoSeedanceAudioRejectedBeforeOpenAISoraRequest(t *testing.T) {
 	const groupID int64 = 7
 	models := []string{"seedance-2.0", "seedance-2.0-fast", "seedance-2.0-mini"}
 	for _, model := range models {
 		t.Run(model, func(t *testing.T) {
 			repo := newVideoRepositoryStub()
 			accounts := &videoAccountRepoStub{accounts: []Account{seedanceVideoTestAccount(42, groupID, model)}}
-			var captured map[string]any
-			upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
-				require.NoError(t, json.NewDecoder(req.Body).Decode(&captured))
-				return &http.Response{
-					StatusCode: http.StatusAccepted,
-					Header:     make(http.Header),
-					Body:       io.NopCloser(strings.NewReader(`{"job_id":"up-audio-job","status":"pending","amount":"1","currency":"USD"}`)),
-				}, nil
-			}}
-			svc := newVideoServiceForTest(repo, accounts, upstream)
+			svc := newVideoServiceForTest(repo, accounts, nil)
 
 			job, err := svc.Create(
 				context.Background(),
@@ -893,11 +753,9 @@ func TestXiaoVideoSeedanceAudioReachesUpstream(t *testing.T) {
 				[]byte(`{"model":"`+model+`","prompt":"Ocean waves","resolution":"480p","duration":4,"aspect_ratio":"16:9","audio":true}`),
 				"seedance-audio-"+model,
 			)
-			require.NoError(t, err)
-			require.Equal(t, model, captured["model"])
-			require.Equal(t, true, captured["audio"])
-			require.InDelta(t, 4.0, job.Amount, 0.00000001)
-			require.NotEmpty(t, job.RequestHash)
+			require.ErrorIs(t, err, ErrVideoOptionUnsupported)
+			require.Nil(t, job)
+			require.Empty(t, repo.jobs)
 		})
 	}
 }
@@ -919,15 +777,15 @@ func TestXiaoVideoCreateBindsMediaAccountAndMapsModel(t *testing.T) {
 	var capturedAccountID int64
 	upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 		capturedAccountID = accountID
-		require.Equal(t, "/v1/videos/generations", req.URL.Path)
+		require.Equal(t, "/v1/videos", req.URL.Path)
 		require.Equal(t, "Bearer upstream-secret", req.Header.Get("Authorization"))
-		require.Equal(t, "respond-async", req.Header.Get("Prefer"))
+		require.Empty(t, req.Header.Get("Prefer"))
 		require.NotEmpty(t, req.Header.Get("Idempotency-Key"))
 		require.NoError(t, json.NewDecoder(req.Body).Decode(&captured))
 		return &http.Response{
 			StatusCode: http.StatusAccepted,
 			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader(`{"job_id":"up-job-secret","status":"pending","amount":"2.00000000","currency":"USD"}`)),
+			Body:       io.NopCloser(strings.NewReader(`{"id":"up-job-secret","status":"queued","amount":"2.00000000","currency":"USD"}`)),
 		}, nil
 	}}
 	svc := newVideoServiceForTest(repo, accounts, upstream)
@@ -935,11 +793,13 @@ func TestXiaoVideoCreateBindsMediaAccountAndMapsModel(t *testing.T) {
 	require.NoError(t, err)
 	require.Equal(t, int64(42), capturedAccountID)
 	require.Equal(t, "video-upstream-v2", captured["model"])
-	require.Equal(t, "https://upstream.example.test/media/up-media/content", captured["start_frame_url"])
+	capturedMetadata, ok := captured["metadata"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, []any{"https://upstream.example.test/media/up-media/content"}, capturedMetadata["images"])
 	require.Equal(t, int64(42), job.AccountID)
 	require.Equal(t, 3.0, job.Amount)
 	require.NotNil(t, job.UpstreamAmount)
-	require.Equal(t, 2.0, *job.UpstreamAmount)
+	require.Zero(t, *job.UpstreamAmount)
 	require.InDelta(t, 97.0, repo.balance, 0.00000001)
 	require.InDelta(t, 3.0, repo.frozen, 0.00000001)
 	require.NotContains(t, string(job.UpstreamResponse), "video.example.test")
@@ -956,13 +816,13 @@ func TestXiaoVideoCreatePersistsResolvedUpstreamDefaults(t *testing.T) {
 			StatusCode: http.StatusAccepted,
 			Header:     make(http.Header),
 			Body: io.NopCloser(strings.NewReader(`{
-				"job_id":"up-job-defaults",
-				"status":"pending",
+				"id":"up-job-defaults",
+				"status":"queued",
 				"amount":"2.00000000",
 				"currency":"USD",
-				"resolution":"720p",
-				"duration":8,
-				"aspect_ratio":"16:9"
+				"metadata":{"resolution":"720p"},
+				"seconds":"8",
+				"size":"16:9"
 			}`)),
 		}, nil
 	}}
@@ -996,7 +856,7 @@ func TestXiaoVideoGetRefreshesResolvedUpstreamMetadata(t *testing.T) {
 		Currency:         "USD",
 		SettlementStatus: "held",
 	}
-	accounts := &videoAccountRepoStub{accounts: []Account{videoTestAccount(42, groupID, "https://upstream.example.test/v1")}}
+	accounts := &videoAccountRepoStub{accounts: []Account{historicalNativeVideoTestAccount(42, groupID, "https://upstream.example.test/v1")}}
 	upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 		require.Equal(t, int64(42), accountID)
 		require.Equal(t, http.MethodGet, req.Method)
@@ -1024,6 +884,175 @@ func TestXiaoVideoGetRefreshesResolvedUpstreamMetadata(t *testing.T) {
 	require.Equal(t, "480p", job.Resolution)
 	require.Equal(t, 4, job.Duration)
 	require.Equal(t, "9:16", job.AspectRatio)
+}
+
+func TestXiaoVideoMaxAmountIsLocalAndStrict(t *testing.T) {
+	svc := newVideoServiceForTest(newVideoRepositoryStub(), &videoAccountRepoStub{}, nil)
+	ctx, owner := context.Background(), VideoOwner{}
+	legacy, meta, hash, _, err := svc.rewriteGenerationRequest(ctx, owner, []byte(`{"model":"video-public","prompt":"waves"}`))
+	require.NoError(t, err)
+	require.Nil(t, meta.MaxAmount)
+	for _, value := range []string{"0", "0.30", "3e-1"} {
+		body := []byte(`{"model":"video-public","prompt":"waves","max_amount":` + value + `}`)
+		got, parsed, digest, _, err := svc.rewriteGenerationRequest(ctx, owner, body)
+		require.NoError(t, err)
+		require.NotNil(t, parsed.MaxAmount)
+		require.Equal(t, legacy, got)
+		require.Equal(t, hash, digest)
+	}
+	for _, invalid := range []string{`"0.30"`, "null", "-0.01", "true", "{}", "[]", "1e999", "NaN", "Infinity"} {
+		body := []byte(`{"model":"video-public","prompt":"waves","max_amount":` + invalid + `}`)
+		_, _, _, _, err := svc.rewriteGenerationRequest(ctx, owner, body)
+		require.ErrorIs(t, err, ErrVideoRequestInvalid, invalid)
+	}
+}
+
+type videoPriceSlotCache struct {
+	ConcurrencyCache
+	released []int64
+}
+
+func (c *videoPriceSlotCache) AcquireAccountSlot(context.Context, int64, int, string) (bool, error) {
+	return true, nil
+}
+
+func (c *videoPriceSlotCache) ReleaseAccountSlot(_ context.Context, id int64, _ string) error {
+	c.released = append(c.released, id)
+	return nil
+}
+
+func TestXiaoVideoMaxAmountStopsBeforeReservationAndDoesNotReroute(t *testing.T) {
+	repo := newVideoRepositoryStub()
+	first := videoTestAccount(41, 7, "https://first.example.test")
+	repo.tariffs[0].ReferenceVideoMultiplier = 2.0
+	second := videoTestAccount(42, 7, "https://second.example.test")
+	accounts := &videoAccountRepoStub{accounts: []Account{first, second}}
+	svc := newVideoServiceForTest(repo, accounts, &videoHTTPUpstreamStub{do: func(*http.Request, string, int64, int) (*http.Response, error) {
+		t.Fatal("a price change must stop before contacting either account")
+		return nil, nil
+	}})
+	slots := &videoPriceSlotCache{}
+	svc.openAIGateway.concurrencyService = NewConcurrencyService(slots)
+	owner := VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(7)}
+	// The first account costs 6 USD with a video reference, the second only 3.
+	body := []byte(`{"model":"video-public","prompt":"waves","duration":4,"max_amount":3,
+		"start_frame_url":"https://example.test/a.jpg",
+		"guidances":{"video_reference_base":[{"video":{"url":"https://example.test/a.mp4"}}]}}`)
+	_, err := svc.Create(context.Background(), owner, body, "ref-cap")
+	require.ErrorIs(t, err, ErrVideoPriceChanged)
+	require.Equal(t, http.StatusConflict, infraerrors.Code(err))
+	require.Equal(t, "VIDEO_PRICE_CHANGED", infraerrors.Reason(err))
+	require.Equal(t, []int64{41}, slots.released)
+	require.Zero(t, repo.reserveCalls)
+	require.Empty(t, repo.jobs)
+	require.Zero(t, repo.frozen)
+	require.Equal(t, 100.0, repo.balance)
+}
+
+func TestXiaoVideoMaxAmountRespectsRoundingAndPriorJobs(t *testing.T) {
+	ctx := context.Background()
+	owner := VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(7)}
+	repo := newVideoRepositoryStub()
+	account := videoTestAccount(42, 7, "https://example.test")
+	repo.tariffs[0].UnitPrice = 0.1
+	rules := []XiaoVideoPricingRule{{Model: "video-public", Resolution: "720p", PricePerSecond: 0.1, DefaultDuration: 3}}
+	account.Credentials[XiaoVideoPricingCredentialKey] = rules
+	calls := 0
+	svc := newVideoServiceForTest(repo, &videoAccountRepoStub{accounts: []Account{account}}, &videoHTTPUpstreamStub{
+		do: func(req *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
+			calls++
+			body, err := io.ReadAll(req.Body)
+			require.NoError(t, err)
+			require.NotContains(t, string(body), "max_amount")
+			return &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(strings.NewReader(`{"id":"job","status":"queued"}`))}, nil
+		},
+	})
+	body := []byte(`{"model":"video-public","prompt":"waves","max_amount":0.3}`)
+	job, err := svc.Create(ctx, owner, body, "rounded")
+	require.NoError(t, err)
+	require.Equal(t, 0.3, job.Amount)
+	repo.tariffs[0].UnitPrice = 0.2
+	lower := []byte(`{"model":"video-public","prompt":"waves","max_amount":0}`)
+	replay, err := svc.Create(ctx, owner, lower, "rounded")
+	require.NoError(t, err)
+	require.Equal(t, job.JobID, replay.JobID)
+	_, err = svc.Create(ctx, owner, []byte(`{"model":"video-public","prompt":"other","max_amount":0}`), "rounded")
+	require.ErrorIs(t, err, ErrVideoIdempotencyConflict)
+	_, err = svc.Create(ctx, owner, body, "new-key")
+	require.ErrorIs(t, err, ErrVideoPriceChanged)
+	repo.tariffs[0].UnitPrice = 1e-8
+	_, err = svc.Create(ctx, owner, lower, "free")
+	require.ErrorIs(t, err, ErrVideoPriceChanged)
+	require.Equal(t, 1, calls)
+	require.Equal(t, 1, repo.reserveCalls)
+	require.Equal(t, job.Amount, repo.frozen)
+	repo.tariffs[0].UnitPrice = 0
+	free, err := svc.Create(ctx, owner, lower, "free")
+	require.NoError(t, err)
+	require.Zero(t, free.Amount)
+}
+
+func TestXiaoVideoUniformSaleOnFailover(t *testing.T) {
+	repo := newVideoRepositoryStub()
+	first := videoTestAccount(41, 7, "https://first.example.test")
+	second := videoTestAccount(42, 7, "https://second.example.test")
+	second.Credentials[XiaoVideoPricingCredentialKey] = []XiaoVideoPricingRule{
+		{Model: "video-public", Resolution: "720p", PricePerSecond: 4, BillingUnit: "per_request"},
+	}
+	svc := newVideoServiceForTest(repo, &videoAccountRepoStub{accounts: []Account{first, second}}, &videoHTTPUpstreamStub{
+		do: func(_ *http.Request, _ string, id int64, _ int) (*http.Response, error) {
+			if id == 42 {
+				return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(`{"id":"second","status":"queued"}`))}, nil
+			}
+			require.Equal(t, int64(41), id)
+			return &http.Response{StatusCode: http.StatusTooManyRequests, Body: io.NopCloser(strings.NewReader(`{}`))}, nil
+		},
+	})
+	owner := VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(7)}
+	body := []byte(`{"model":"video-public","prompt":"waves","duration":4,"max_amount":3}`)
+	job, err := svc.Create(context.Background(), owner, body, "failover")
+	require.NoError(t, err)
+	require.Equal(t, int64(42), job.AccountID)
+	require.Equal(t, 2, repo.reserveCalls)
+	require.Len(t, repo.jobs, 1)
+	require.Equal(t, 3.0, repo.frozen)
+	require.Equal(t, 97.0, repo.balance)
+}
+
+func TestXiaoVideoCreateChecksExplicitAccountDurationAndStartFrame(t *testing.T) {
+	owner := VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(7)}
+	for _, tc := range []struct {
+		name     string
+		options  string
+		expected int64
+	}{
+		{"duration and frame supported", `,"duration":4,"start_frame_url":"https://example.test/a.jpg"`, 41},
+		{"duration unsupported", `,"duration":6,"start_frame_url":"https://example.test/a.jpg"`, 42},
+		{"default duration unsupported", `,"start_frame_url":"https://example.test/a.jpg"`, 42},
+		{"required frame missing", `,"duration":4`, 42},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first := videoTestAccount(41, 7, "https://first.example.test")
+			first.Priority = 1
+			first.Credentials[xiaoVideoCapabilitiesCredentialKey] = map[string]any{
+				"video-upstream-v2": map[string]any{"durations": []int{4, 8}, "requires_start_frame": true},
+			}
+			second := videoTestAccount(42, 7, "https://second.example.test")
+			second.Priority = 2
+			repo := newVideoRepositoryStub()
+			svc := newVideoServiceForTest(repo, &videoAccountRepoStub{accounts: []Account{second, first}}, &videoHTTPUpstreamStub{
+				do: func(_ *http.Request, _ string, id int64, _ int) (*http.Response, error) {
+					require.Equal(t, tc.expected, id)
+					return &http.Response{StatusCode: http.StatusAccepted, Body: io.NopCloser(strings.NewReader(`{"id":"job","status":"queued"}`))}, nil
+				},
+			})
+			body := []byte(`{"model":"video-public","prompt":"waves"` + tc.options + `}`)
+			job, err := svc.Create(context.Background(), owner, body, "test-limits")
+			require.NoError(t, err)
+			require.Equal(t, tc.expected, job.AccountID)
+			require.Equal(t, 1, repo.reserveCalls)
+		})
+	}
 }
 
 func TestXiaoVideoCreateRejectsInsufficientBalanceBeforeCallingUpstream(t *testing.T) {
@@ -1067,7 +1096,7 @@ func TestXiaoVideoCreateRejectsMissingPreauthorizationBeforeCallingUpstream(t *t
 	require.Empty(t, repo.jobs)
 }
 
-func TestXiaoVideoCreateKeepsSellingPriceWhenUpstreamCostIsHigher(t *testing.T) {
+func TestXiaoVideoCreateKeepsSellingPriceWhenSoraOmitsBilling(t *testing.T) {
 	const groupID int64 = 7
 	repo := newVideoRepositoryStub()
 	repo.media["vidmedia_ceiling"] = &VideoMedia{MediaID: "vidmedia_ceiling", AccountID: 42, UserID: 11, APIKeyID: 22, UpstreamURL: "https://upstream.example/media/ceiling", ExpiresAt: time.Now().Add(time.Hour)}
@@ -1078,7 +1107,7 @@ func TestXiaoVideoCreateKeepsSellingPriceWhenUpstreamCostIsHigher(t *testing.T) 
 		switch req.Method {
 		case http.MethodPost:
 			posts++
-			return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"job_id":"up-too-expensive","status":"pending","amount":"11"}`))}, nil
+			return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"up-too-expensive","status":"queued","amount":"11"}`))}, nil
 		case http.MethodDelete:
 			deletes++
 			return &http.Response{StatusCode: http.StatusOK, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{}`))}, nil
@@ -1094,7 +1123,7 @@ func TestXiaoVideoCreateKeepsSellingPriceWhenUpstreamCostIsHigher(t *testing.T) 
 	require.Zero(t, deletes)
 	require.Equal(t, 3.0, job.Amount)
 	require.NotNil(t, job.UpstreamAmount)
-	require.Equal(t, 11.0, *job.UpstreamAmount)
+	require.Zero(t, *job.UpstreamAmount)
 	require.InDelta(t, 97.0, repo.balance, 0.00000001)
 	require.InDelta(t, 3.0, repo.frozen, 0.00000001)
 }
@@ -1107,7 +1136,7 @@ func TestXiaoVideoCreateRejectsCrossKeyMediaAndIdempotencyConflict(t *testing.T)
 	requests := 0
 	upstream := &videoHTTPUpstreamStub{do: func(_ *http.Request, _ string, _ int64, _ int) (*http.Response, error) {
 		requests++
-		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"job_id":"up-job","status":"pending","amount":"1"}`))}, nil
+		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"up-job","status":"queued","amount":"1"}`))}, nil
 	}}
 	svc := newVideoServiceForTest(repo, accounts, upstream)
 	_, _, _, _, err := svc.rewriteGenerationRequest(context.Background(), VideoOwner{UserID: 11, APIKeyID: 99, GroupID: videoInt64Ptr(groupID)}, []byte(`{"model":"video-public","prompt":"x","start_frame_url":"https://video.example/v1/videos/uploads/vidmedia_local/content"}`))
@@ -1132,7 +1161,7 @@ func TestXiaoVideoCreateScopesUpstreamIdempotencyByDownstreamKey(t *testing.T) {
 		return &http.Response{
 			StatusCode: http.StatusAccepted,
 			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader(`{"job_id":"` + jobID + `","status":"pending","amount":"1"}`)),
+			Body:       io.NopCloser(strings.NewReader(`{"id":"` + jobID + `","status":"queued","amount":"1"}`)),
 		}, nil
 	}}
 	svc := newVideoServiceForTest(repo, accounts, upstream)
@@ -1181,7 +1210,7 @@ func TestXiaoVideoCreateSelectsNextConfiguredAccountForModel(t *testing.T) {
 		return &http.Response{
 			StatusCode: http.StatusAccepted,
 			Header:     make(http.Header),
-			Body:       io.NopCloser(strings.NewReader(`{"job_id":"up-job-selected","status":"pending","amount":"1"}`)),
+			Body:       io.NopCloser(strings.NewReader(`{"id":"up-job-selected","status":"queued","amount":"1"}`)),
 		}, nil
 	}}
 	svc := newVideoServiceForTest(repo, accounts, upstream)
@@ -1211,7 +1240,79 @@ func TestXiaoVideoListModelsMapsAliases(t *testing.T) {
 	require.Len(t, models, 1)
 	require.Equal(t, "video-public", models[0]["id"])
 	require.Equal(t, []string{"720p"}, models[0]["resolutions"])
-	require.Equal(t, XiaoVideoProtocolNative, models[0]["capability_source"])
+	require.Equal(t, XiaoVideoProtocolOpenAISora, models[0]["capability_source"])
+	require.Equal(t, false, models[0]["supports_uploads"])
+	require.True(t, svc.ActiveForGroup(context.Background(), videoInt64Ptr(groupID)))
+}
+
+func TestXiaoVideoListModelsKeepsCapabilitiesButUnifiesPrices(t *testing.T) {
+	const groupID int64 = 7
+	first := videoTestAccount(41, groupID, "https://first.private.test")
+	first.Credentials["model_mapping"] = map[string]any{"video-public": "private-first"}
+	first.Credentials[xiaoVideoCapabilitiesCredentialKey] = map[string]any{
+		"private-first": map[string]any{
+			"durations": []int{4, 8}, "supports_start_frame": true,
+			"supports_end_frame": true, "channel": "private-provider",
+		},
+	}
+	second := videoTestAccount(42, groupID, "https://second.private.test")
+	second.Credentials["model_mapping"] = map[string]any{"video-public": "private-second"}
+	second.Credentials[XiaoVideoReferenceVideoMultiplierCredentialKey] = 2.5
+	second.Credentials[XiaoVideoPricingCredentialKey] = []XiaoVideoPricingRule{
+		{Model: "video-public", Resolution: "720p", BillingUnit: "per_request", PricePerSecond: 5, DefaultResolution: true, DefaultDuration: 8},
+		{Model: "video-public", Resolution: "1080p", BillingUnit: "per_second", PricePerSecond: 1.25, DefaultDuration: 8},
+	}
+	accounts := &videoAccountRepoStub{accounts: []Account{first, second}}
+	upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
+		require.Equal(t, "/v1/models", req.URL.Path)
+		body := `{"data":[{"id":"private-first","resolutions":["720p"],
+			"aspect_ratios":["16:9","private-ratio"],"supports_end_frame":false,
+			"max_references":{"image":1,"video":0,"audio":0,"secret":"private-field"},
+			"account_id":41,"channel":"private-channel","price_offers":[{"secret":"private-offer"}]}]}`
+		if accountID == second.ID {
+			body = `{"data":[{"id":"private-second","resolutions":["720p","1080p"],
+				"durations":["8",12,"private-duration",1.5],"aspect_ratios":["9:16"],
+				"supports_guidances":true,"requires_start_frame":false,
+				"max_references":{"image":8,"video":"2","audio":1}}]}`
+		}
+		return &http.Response{StatusCode: http.StatusOK, Body: io.NopCloser(strings.NewReader(body))}, nil
+	}}
+	svc := newVideoServiceForTest(newVideoRepositoryStub(), accounts, upstream)
+	models, err := svc.ListModels(context.Background(), VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(groupID)})
+	require.NoError(t, err)
+	require.Len(t, models, 1)
+	model := models[0]
+	require.Equal(t, "video-public", model["id"])
+	require.Equal(t, []string{"1080p", "720p"}, model["resolutions"])
+	require.NotContains(t, model, "reference_video_multiplier")
+	variants, ok := model["pricing_variants"].([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, variants, 2)
+	require.Equal(t, "720p", variants[0]["resolution"])
+	require.Equal(t, "0.75", variants[0]["unit_price"])
+	require.Equal(t, "1080p", variants[1]["resolution"])
+	require.Equal(t, "1.25", variants[1]["unit_price"])
+	offers, err := json.Marshal(model["price_offers"])
+	require.NoError(t, err)
+	require.JSONEq(t, `[
+		{"resolution":"720p","billing_unit":"per_second","currency":"USD","unit_price":"0.75","audio_unit_price":"0",
+		 "reference_video_multiplier":1,"durations":[4,8],"aspect_ratios":["16:9"],"supports_start_frame":true,
+		 "supports_end_frame":false,"max_references":{"image":1,"video":0,"audio":0}},
+		{"resolution":"720p","billing_unit":"per_second","currency":"USD","unit_price":"0.75","audio_unit_price":"0",
+		 "reference_video_multiplier":1,"durations":[8,12],"aspect_ratios":["9:16"],"supports_guidances":true,
+		 "requires_start_frame":false,"max_references":{"image":8,"video":2,"audio":1}},
+		{"resolution":"1080p","billing_unit":"per_second","currency":"USD","unit_price":"1.25","audio_unit_price":"0",
+		 "reference_video_multiplier":1,"durations":[8,12],"aspect_ratios":["9:16"],"supports_guidances":true,
+		 "requires_start_frame":false,"max_references":{"image":8,"video":2,"audio":1}}
+	]`, string(offers))
+	public, err := json.Marshal(model)
+	require.NoError(t, err)
+	for _, forbidden := range []string{"private", "account_id", "channel", "secret", first.Name} {
+		require.NotContains(t, string(public), forbidden)
+	}
+	maxRefs, ok := model["max_references"].(map[string]any)
+	require.True(t, ok)
+	require.Equal(t, "8", videoStringValue(maxRefs["image"]))
 }
 
 func TestPricedVideoModelsUsesStoredAIStartLabCapabilities(t *testing.T) {
@@ -1229,7 +1330,7 @@ func TestPricedVideoModelsUsesStoredAIStartLabCapabilities(t *testing.T) {
 		},
 	}
 	rules := []XiaoVideoPricingRule{{Model: "public-seedance", Resolution: "720p", PricePerSecond: 1, DefaultResolution: true, DefaultDuration: 4}}
-	models := pricedVideoModelsForAccount(&account, rules, []map[string]any{{"id": "47:seedance-2.0"}})
+	models := pricedVideoModelsForAccount(&account, rules, []map[string]any{{"id": "47:seedance-2.0"}}, testVideoTable(rules))
 	require.Contains(t, models, "public-seedance")
 	model := models["public-seedance"]
 	require.Equal(t, []string{"720p"}, model["resolutions"])
@@ -1241,8 +1342,7 @@ func TestPricedVideoModelsUsesStoredAIStartLabCapabilities(t *testing.T) {
 }
 
 func TestPricedVideoModelsPreferLiveCapabilityLimits(t *testing.T) {
-	account := videoTestAccount(42, 7, "https://video.ctmoai.com")
-	account.Credentials[XiaoVideoProtocolCredentialKey] = XiaoVideoProtocolCTMOAI
+	account := videoTestAccount(42, 7, "https://video.example.test")
 	account.Credentials["model_mapping"] = map[string]any{"h3": "minimax-h3-quantized-768p"}
 	account.Credentials[xiaoVideoCapabilitiesCredentialKey] = map[string]any{
 		"minimax-h3-quantized-768p": map[string]any{
@@ -1258,15 +1358,14 @@ func TestPricedVideoModelsPreferLiveCapabilityLimits(t *testing.T) {
 		"durations":      []any{4, 5, 6, 7, 8, 9, 10},
 		"max_references": map[string]any{"image": 4, "video": 0, "audio": 0},
 	}}
-	models := pricedVideoModelsForAccount(&account, rules, upstream)
+	models := pricedVideoModelsForAccount(&account, rules, upstream, testVideoTable(rules))
 	model := models["h3"]
 	require.Equal(t, []any{4, 5, 6, 7, 8, 9, 10}, model["durations"])
 	require.Equal(t, map[string]any{"image": 4, "video": 0, "audio": 0}, model["max_references"])
 }
 
-func TestPricedVideoModelsRestoresLegacyPerRequestPrice(t *testing.T) {
-	account := videoTestAccount(42, 7, "https://video.ctmoai.com")
-	account.Credentials[XiaoVideoProtocolCredentialKey] = XiaoVideoProtocolCTMOAI
+func TestPricedVideoModelsIgnoresProviderAndLegacyPrices(t *testing.T) {
+	account := videoTestAccount(42, 7, "https://video.example.test")
 	rules := []XiaoVideoPricingRule{{
 		Model:             "seedance2.0-stable-full-480p",
 		Resolution:        "480p",
@@ -1281,13 +1380,17 @@ func TestPricedVideoModelsRestoresLegacyPerRequestPrice(t *testing.T) {
 			"mode":   "per_task",
 			"amount": json.Number("4.5"),
 		},
-	}})
+	}}, testVideoTable(rules))
 
 	variants, ok := models["seedance2.0-stable-full-480p"]["pricing_variants"].([]map[string]any)
 	require.True(t, ok)
 	require.Len(t, variants, 1)
-	require.Equal(t, "per_request", variants[0]["billing_unit"])
-	require.Equal(t, "4.5", variants[0]["unit_price"])
+	require.Equal(t, "per_second", variants[0]["billing_unit"])
+	require.Equal(t, "0.75", variants[0]["unit_price"])
+	offers, ok := models["seedance2.0-stable-full-480p"]["price_offers"].([]map[string]any)
+	require.True(t, ok)
+	require.Len(t, offers, 1)
+	require.Equal(t, "0.75", offers[0]["unit_price"])
 }
 
 func TestPreferredVideoUpstreamModelKeepsLegacyBareMappingsDeterministic(t *testing.T) {
@@ -1304,6 +1407,21 @@ func TestPreferredVideoUpstreamModelKeepsLegacyBareMappingsDeterministic(t *test
 	}))
 }
 
+func TestMergePricedVideoModelUsesUnionOfSelectableInputs(t *testing.T) {
+	for _, reverse := range []bool{false, true} {
+		first := map[string]any{"supports_start_frame": true, "requires_start_frame": true, "supports_end_frame": true, "supports_guidances": false}
+		second := map[string]any{"supports_start_frame": false, "supports_guidances": true}
+		if reverse {
+			first, second = second, first
+		}
+		mergePricedVideoModel(first, second)
+		require.Equal(t, true, first["supports_start_frame"])
+		require.Equal(t, true, first["supports_end_frame"])
+		require.Equal(t, true, first["supports_guidances"])
+		require.Equal(t, false, first["requires_start_frame"])
+	}
+}
+
 func TestMergePricedVideoModelMarksMixedCapabilitySource(t *testing.T) {
 	target := map[string]any{"resolutions": []string{"720p"}, "capability_source": XiaoVideoProtocolNative}
 	source := map[string]any{"resolutions": []string{"1080p"}, "capability_source": XiaoVideoProtocolOpenAISora}
@@ -1314,7 +1432,7 @@ func TestMergePricedVideoModelMarksMixedCapabilitySource(t *testing.T) {
 	require.Equal(t, []string{"1080p", "720p"}, target["resolutions"])
 }
 
-func TestXiaoVideoListModelsEnablesSeedanceGeneratedAudio(t *testing.T) {
+func TestXiaoVideoListModelsDisablesSoraGeneratedAudio(t *testing.T) {
 	const groupID int64 = 7
 	tests := []struct {
 		name          string
@@ -1345,7 +1463,7 @@ func TestXiaoVideoListModelsEnablesSeedanceGeneratedAudio(t *testing.T) {
 			require.NoError(t, err)
 			require.Len(t, models, 1)
 			require.Equal(t, tt.publicModel, models[0]["id"])
-			require.Equal(t, true, models[0]["supports_audio"])
+			require.Equal(t, false, models[0]["supports_audio"])
 		})
 	}
 }
@@ -1354,7 +1472,7 @@ func TestXiaoVideoOpenMediaUsesBoundAccountAndForwardsRange(t *testing.T) {
 	const groupID int64 = 7
 	repo := newVideoRepositoryStub()
 	repo.media["vidmedia_local"] = &VideoMedia{MediaID: "vidmedia_local", UpstreamMediaID: "up media", AccountID: 42, UserID: 11, APIKeyID: 22, UpstreamURL: "https://upstream.example/media", ExpiresAt: time.Now().Add(time.Hour)}
-	boundAccount := videoTestAccount(42, groupID, "https://upstream.example/v1")
+	boundAccount := historicalNativeVideoTestAccount(42, groupID, "https://upstream.example/v1")
 	boundAccount.Status = StatusDisabled
 	boundAccount.Schedulable = false
 	accounts := &videoAccountRepoStub{accounts: []Account{boundAccount}}
@@ -1386,7 +1504,7 @@ func TestXiaoVideoCancelDoesNotReleaseUntilUpstreamConfirmsTerminalStatus(t *tes
 		Currency:         "USD",
 		SettlementStatus: "held",
 	}
-	accounts := &videoAccountRepoStub{accounts: []Account{videoTestAccount(42, groupID, "https://upstream.example/v1")}}
+	accounts := &videoAccountRepoStub{accounts: []Account{historicalNativeVideoTestAccount(42, groupID, "https://upstream.example/v1")}}
 	requests := 0
 	upstream := &videoHTTPUpstreamStub{do: func(req *http.Request, _ string, accountID int64, _ int) (*http.Response, error) {
 		require.Equal(t, int64(42), accountID)
@@ -1435,7 +1553,7 @@ func TestXiaoVideoCreateRetriesUncertainResultOnOriginalReservation(t *testing.T
 			return nil, errors.New("connection reset after request write")
 		}
 		require.Equal(t, upstreamIdempotencyKey, req.Header.Get("Idempotency-Key"))
-		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"job_id":"up-job-stable","status":"pending","amount":"1"}`))}, nil
+		return &http.Response{StatusCode: http.StatusAccepted, Header: make(http.Header), Body: io.NopCloser(strings.NewReader(`{"id":"up-job-stable","status":"queued","amount":"1"}`))}, nil
 	}}
 	svc := newVideoServiceForTest(repo, accounts, upstream)
 	owner := VideoOwner{UserID: 11, APIKeyID: 22, GroupID: videoInt64Ptr(groupID)}
@@ -1451,11 +1569,20 @@ func TestXiaoVideoCreateRetriesUncertainResultOnOriginalReservation(t *testing.T
 		require.True(t, strings.HasPrefix(job.UpstreamJobID, videoRetryableUpstreamPrefix))
 	}
 
-	job, err := svc.Create(context.Background(), owner, body, "stable-key")
+	// An earlier hold already covers this request even when the current
+	// catalogue price would exceed the ceiling supplied on replay.
+	accounts.accounts[0].Credentials[XiaoVideoPricingCredentialKey] = []XiaoVideoPricingRule{
+		{Model: "video-public", Resolution: "720p", PricePerSecond: 1, DefaultDuration: 20},
+	}
+	repo.tariffs[0].UnitPrice = 1
+	retry := bytes.Replace(body, []byte(`{"model"`), []byte(`{"max_amount":15,"model"`), 1)
+	job, err := svc.Create(context.Background(), owner, retry, "stable-key")
 	require.NoError(t, err)
 	require.Equal(t, reservedJobID, job.JobID)
 	require.Equal(t, "up-job-stable", job.UpstreamJobID)
 	require.Equal(t, 2, requests)
+	require.Equal(t, 1, repo.reserveCalls)
+	require.Equal(t, 15.0, repo.frozen)
 }
 
 func videoInt64Ptr(value int64) *int64 { return &value }

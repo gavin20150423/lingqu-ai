@@ -167,7 +167,7 @@ function mountView() {
         PlatformIcon: true,
         Icon: true,
         GroupCapacityBadge: true,
-        GroupRateMultipliersModal: true,
+        RouterLink: { props: ['to'], template: '<a :href="to.path + `?tab=${to.query.tab}&group=${to.query.group}`"><slot /></a>' },
         GroupRPMOverridesModal: true,
         VueDraggable: true
       }
@@ -240,7 +240,7 @@ describe('GroupsView duplicate action', () => {
 
     expect(wrapper.find('[data-testid="group-duplicate"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-composite-routes"]').exists()).toBe(false)
-    expect(wrapper.find('[data-testid="group-rate-multipliers"]').exists()).toBe(false)
+    expect(wrapper.find('[data-testid="group-pricing"]').exists()).toBe(false)
     expect(wrapper.find('[data-testid="group-rpm-overrides"]').exists()).toBe(false)
     wrapper.unmount()
   })
@@ -325,62 +325,29 @@ describe('GroupsView duplicate action', () => {
     wrapper.unmount()
   })
 
-  it('loads, edits, and saves custom reasoning multipliers for group pricing', async () => {
+  it('links to the price center and never resends prices with unrelated edits', async () => {
     const group = {
-      ...sourceGroup,
-      model_pricing: [{
-        platform: 'openai', models: ['example-model'], billing_mode: 'token',
-        input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
-        image_input_price: null, image_output_price: null, per_request_price: null,
-        reasoning_effort_multipliers: { high: 1.5, max: 3 }, intervals: [], time_pricing: null,
-      }],
+      ...sourceGroup, rate_multiplier: 1.25, web_search_price_per_call: 0,
+      model_pricing: [{ models: ['example-model'], reasoning_effort_multipliers: { high: 1.5 } }],
     }
     listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
     updateGroup.mockResolvedValue(group)
     const wrapper = mountView()
     await flushPromises()
+    expect(wrapper.get('[data-testid="group-pricing"]').attributes('href')).toBe('/admin/price-center?tab=groups&group=42')
     await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
     await flushPromises()
-
-    expect(wrapper.get<HTMLInputElement>('[data-reasoning-effort="high"]').element.value).toBe('1.5')
-    await wrapper.get('[data-reasoning-effort="high"]').setValue('0.5')
-    await wrapper.get('[data-reasoning-effort="max"]').setValue('')
+    expect(wrapper.find('[data-reasoning-effort="high"]').exists()).toBe(false)
+    expect(wrapper.get('#edit-group-form').text()).toContain('×1.25')
     await wrapper.get('#edit-group-form').trigger('submit')
     await flushPromises()
-    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
-      model_pricing: [expect.objectContaining({ reasoning_effort_multipliers: { high: 0.5 } })],
-    }))
-    wrapper.unmount()
-  })
-
-  it('blocks saving an invalid group reasoning multiplier and allows clearing it', async () => {
-    const group = {
-      ...sourceGroup,
-      model_pricing: [{
-        platform: 'openai', models: ['example-model'], billing_mode: 'token',
-        input_price: 3e-6, output_price: 15e-6, cache_write_price: null, cache_read_price: null,
-        image_input_price: null, image_output_price: null, per_request_price: null,
-        reasoning_effort_multipliers: { high: 1.5 }, intervals: [], time_pricing: null,
-      }],
+    expect(updateGroup).toHaveBeenCalledTimes(1)
+    const patch = updateGroup.mock.calls[0][1]
+    for (const field of ['rate_multiplier','model_pricing','web_search_price_per_call','image_count_billing',
+      'peak_rate_enabled','video_model_prices','long_context_pricing_enabled','profit_min_margin','free_openai_fast']) {
+      expect(patch).not.toHaveProperty(field)
     }
-    listGroups.mockResolvedValue({ items: [group], total: 1, page: 1, page_size: 20, pages: 1 })
-    updateGroup.mockResolvedValue(group)
-    const wrapper = mountView()
-    await flushPromises()
-    await wrapper.findAll('button').find(button => button.text() === 'common.edit')!.trigger('click')
-    await flushPromises()
-
-    await wrapper.get('[data-reasoning-effort="high"]').setValue('0')
-    await wrapper.get('#edit-group-form').trigger('submit')
-    expect(updateGroup).not.toHaveBeenCalled()
-    expect(showError).toHaveBeenCalledWith(expect.stringContaining('reasoningEffortMultiplierPositive'))
-
-    await wrapper.get('[data-testid="reasoning-effort-multipliers"] button').trigger('click')
-    await wrapper.get('#edit-group-form').trigger('submit')
-    await flushPromises()
-    expect(updateGroup).toHaveBeenCalledWith(42, expect.objectContaining({
-      model_pricing: [expect.objectContaining({ reasoning_effort_multipliers: null })],
-    }))
+    expect(patch).toHaveProperty('allow_image_generation')
     wrapper.unmount()
   })
 

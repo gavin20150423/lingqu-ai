@@ -11,9 +11,12 @@ import (
 	"fmt"
 	"io"
 	"log/slog"
+	"maps"
+	"math"
 	"mime"
 	"net/http"
 	"net/url"
+	"regexp"
 	"sort"
 	"strconv"
 	"strings"
@@ -22,6 +25,7 @@ import (
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	infraerrors "github.com/Wei-Shaw/sub2api/internal/pkg/errors"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 )
 
 const (
@@ -41,6 +45,7 @@ var (
 	ErrVideoJobNotCancelable              = infraerrors.New(http.StatusConflict, "VIDEO_JOB_NOT_CANCELABLE", "video job is not cancelable")
 	ErrVideoCapacityExhausted             = infraerrors.New(http.StatusTooManyRequests, "VIDEO_CAPACITY_EXHAUSTED", "video capacity is temporarily exhausted")
 	ErrVideoPricingUnavailable            = infraerrors.New(http.StatusServiceUnavailable, "VIDEO_PRICING_UNAVAILABLE", "video pricing is unavailable")
+	ErrVideoPriceChanged                  = infraerrors.New(http.StatusConflict, "VIDEO_PRICE_CHANGED", "video price exceeds max_amount, refresh the quote before submitting again")
 	ErrVideoUpstreamUnavailable           = infraerrors.New(http.StatusServiceUnavailable, "VIDEO_UPSTREAM_UNAVAILABLE", "video upstream is unavailable")
 	ErrVideoMediaAccountMismatch          = infraerrors.New(http.StatusUnprocessableEntity, "VIDEO_MEDIA_INVALID", "all uploaded media must belong to the same video upstream")
 	ErrVideoUploadUnsupported             = infraerrors.New(http.StatusUnprocessableEntity, "VIDEO_UPLOAD_UNSUPPORTED", "the selected video upstream only accepts public media URLs")
@@ -143,15 +148,18 @@ type VideoJobUpdate struct {
 }
 
 type VideoRepository interface {
+	VideoTariffRepository
 	CreateMedia(context.Context, *VideoMedia) error
 	GetMediaForOwner(context.Context, string, int64) (*VideoMedia, error)
 	ReserveJob(context.Context, VideoJobReservation) (*VideoJob, bool, error)
+	GetJobByIdempotency(context.Context, int64, string) (*VideoJob, error)
 	MarkJobReservationRetryable(context.Context, string) error
 	ClaimJobReservationRetry(context.Context, string, time.Time) (bool, error)
 	ReleaseJobReservation(context.Context, string) error
 	FinalizeJobAndReconcileHold(context.Context, VideoJobFinalization) (*VideoJob, error)
 	GetJobForOwner(context.Context, string, int64) (*VideoJob, error)
 	ListJobsForOwner(context.Context, int64, int) ([]*VideoJob, error)
+	ListVideoHistory(context.Context, int64, VideoHistoryFilter) (VideoHistoryPage, error)
 	ListActiveJobs(context.Context, int) ([]*VideoJob, error)
 	ListCompletedJobsMissingStorage(context.Context, int) ([]*VideoJob, error)
 	UpdateJobAndSettle(context.Context, VideoJobUpdate) (*VideoJob, error)
@@ -178,6 +186,7 @@ func (e *VideoUpstreamError) Error() string {
 }
 
 type XiaoVideoService struct {
+	routeHealth   videoRouteHealth
 	repo          VideoRepository
 	accountRepo   AccountRepository
 	openAIGateway *OpenAIGatewayService
@@ -223,6 +232,16 @@ func NewXiaoVideoService(
 }
 
 func (s *XiaoVideoService) ActiveForGroup(ctx context.Context, groupID *int64) bool {
+	return s.videoGroupAvailable(ctx, groupID, false)
+}
+
+// HistoricalVideoGroup also recognizes groups whose providers no longer accept
+// new jobs. It must only be used to resolve an existing job owner's API key.
+func (s *XiaoVideoService) HistoricalVideoGroup(ctx context.Context, groupID *int64) bool {
+	return s.videoGroupAvailable(ctx, groupID, true)
+}
+
+func (s *XiaoVideoService) videoGroupAvailable(ctx context.Context, groupID *int64, includeRetired bool) bool {
 	if s == nil || s.cfg == nil || !s.cfg.VideoAPI.Active() || groupID == nil || *groupID <= 0 || s.accountRepo == nil {
 		return false
 	}
@@ -231,7 +250,8 @@ func (s *XiaoVideoService) ActiveForGroup(ctx context.Context, groupID *int64) b
 		return false
 	}
 	for i := range accounts {
-		if accounts[i].Platform == PlatformXiaoAPI && accounts[i].Type == AccountTypeAPIKey {
+		if accounts[i].Platform == PlatformXiaoAPI && accounts[i].Type == AccountTypeAPIKey &&
+			(includeRetired || accounts[i].acceptsNewVideoJobs()) {
 			return true
 		}
 	}
@@ -258,6 +278,10 @@ func (s *XiaoVideoService) ListModels(ctx context.Context, owner VideoOwner) ([]
 	if len(accounts) == 0 {
 		return nil, ErrVideoUpstreamUnavailable
 	}
+	tariffs, err := s.salePrices(ctx)
+	if err != nil {
+		return nil, err
+	}
 	models := make(map[string]map[string]any)
 	var firstErr error
 	for i := range accounts {
@@ -270,39 +294,21 @@ func (s *XiaoVideoService) ListModels(ctx context.Context, owner VideoOwner) ([]
 			continue
 		}
 		pricing, pricingErr := account.XiaoVideoPricingRules()
-		if pricingErr != nil {
+		pricing = tariffs.offered(pricing)
+		if pricingErr != nil || len(pricing) == 0 {
 			if firstErr == nil {
-				firstErr = ErrVideoPricingUnavailable.WithCause(pricingErr)
+				firstErr = ErrVideoPricingUnavailable
 			}
 			continue
 		}
-		resp, requestErr := s.upstreamVideoOperation(ctx, account, videoOperationModels, "", "", "", nil, "", "")
-		if requestErr != nil {
+		upstreamModels, modelsErr := s.videoModelCatalogue(ctx, account, adapter)
+		if modelsErr != nil {
 			if firstErr == nil {
-				firstErr = requestErr
+				firstErr = modelsErr
 			}
 			continue
 		}
-		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
-		_ = resp.Body.Close()
-		if readErr != nil || resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if firstErr == nil {
-				if readErr != nil {
-					firstErr = ErrVideoUpstreamUnavailable.WithCause(readErr)
-				} else {
-					firstErr = upstreamVideoError(resp, raw)
-				}
-			}
-			continue
-		}
-		upstreamModels, decodeErr := adapter.DecodeModels(raw)
-		if decodeErr != nil {
-			if firstErr == nil {
-				firstErr = ErrVideoUpstreamUnavailable.WithCause(decodeErr)
-			}
-			continue
-		}
-		accountModels := pricedVideoModelsForAccount(account, pricing, upstreamModels)
+		accountModels := pricedVideoModelsForAccount(account, pricing, upstreamModels, tariffs)
 		if len(accountModels) == 0 && firstErr == nil {
 			firstErr = ErrVideoPricingUnavailable
 		}
@@ -340,6 +346,10 @@ func (s *XiaoVideoService) ListCapabilities(ctx context.Context, owner VideoOwne
 	if len(accounts) == 0 {
 		return 0, nil, ErrVideoUpstreamUnavailable
 	}
+	tariffs, err := s.salePrices(ctx)
+	if err != nil {
+		return 0, nil, err
+	}
 	byID := make(map[string]map[string]any)
 	schemaVersion := 1
 	var firstErr error
@@ -353,19 +363,34 @@ func (s *XiaoVideoService) ListCapabilities(ctx context.Context, owner VideoOwne
 			continue
 		}
 		pricing, pricingErr := account.XiaoVideoPricingRules()
-		if pricingErr != nil {
+		pricing = tariffs.offered(pricing)
+		if pricingErr != nil || len(pricing) == 0 {
 			if firstErr == nil {
-				firstErr = ErrVideoPricingUnavailable.WithCause(pricingErr)
+				firstErr = ErrVideoPricingUnavailable
 			}
 			continue
 		}
 		if _, supported := adapter.Endpoint(videoOperationCapabilities, ""); !supported {
-			// Some providers (including CTMOAI) publish capability metadata on
+			// Some providers publish capability metadata on
 			// their model catalogue instead of exposing a separate endpoint. Use
 			// the live catalogue first so limits do not go stale in admin config.
-			merged, modelsErr := s.mergeLiveVideoModelCapabilities(ctx, account, adapter, pricing, byID)
-			if !merged {
-				mergeStoredVideoCapabilities(byID, account, pricing)
+			models, modelsErr := s.videoModelCatalogue(ctx, account, adapter)
+			var live []map[string]any
+			for _, model := range models {
+				if hasVideoCapabilityMetadata(model) {
+					live = append(live, model)
+				}
+			}
+			if !mergeVideoCapabilityCatalogue(byID, account, pricing, tariffs, live) {
+				var stored []map[string]any
+				for id, metadata := range videoCapabilitiesForAccount(account) {
+					if metadata != nil {
+						item := maps.Clone(metadata)
+						item["id"] = id
+						stored = append(stored, item)
+					}
+				}
+				mergeVideoCapabilityCatalogue(byID, account, pricing, tariffs, stored)
 				if modelsErr != nil && firstErr == nil && len(byID) == 0 {
 					firstErr = modelsErr
 				}
@@ -401,27 +426,7 @@ func (s *XiaoVideoService) ListCapabilities(ctx context.Context, owner VideoOwne
 		if upstreamSchemaVersion > schemaVersion {
 			schemaVersion = upstreamSchemaVersion
 		}
-		for _, capability := range capabilities {
-			upstreamID := videoStringValue(capability["id"])
-			if upstreamID == "" {
-				continue
-			}
-			publicID := upstreamID
-			for _, rule := range pricing {
-				if resolveVideoUpstreamModel(account, rule.Model) == upstreamID {
-					publicID = rule.Model
-					break
-				}
-			}
-			copy := make(map[string]any, len(capability)+1)
-			for key, value := range capability {
-				copy[key] = value
-			}
-			copy["id"] = publicID
-			if _, exists := byID[publicID]; !exists {
-				byID[publicID] = copy
-			}
-		}
+		mergeVideoCapabilityCatalogue(byID, account, pricing, tariffs, capabilities)
 	}
 	if len(byID) == 0 && firstErr != nil {
 		return 0, nil, firstErr
@@ -433,67 +438,69 @@ func (s *XiaoVideoService) ListCapabilities(ctx context.Context, owner VideoOwne
 	sortStrings(ids)
 	data := make([]map[string]any, 0, len(ids))
 	for _, id := range ids {
-		data = append(data, byID[id])
+		capability := byID[id]
+		// Capabilities are public. Never forward the provider's price or cost.
+		public := map[string]any{"id": id}
+		for _, key := range []string{"display_name", "generation_modes", "qualities", "default_quality", "supports_watermark", "default_aspect_ratio", "resolutions", "default_resolution", "default_duration", "durations", "aspect_ratios", "supports_guidances", "max_references", "supports_start_frame", "requires_start_frame", "supports_end_frame", "supports_audio", "supports_uploads"} {
+			if v, ok := capability[key]; ok {
+				public[key] = v
+			}
+		}
+		data = append(data, public)
 	}
 	return schemaVersion, data, nil
 }
 
-// mergeLiveVideoModelCapabilities maps provider model metadata into the
-// public capability shape. It is intentionally best-effort: callers can fall
-// back to the administrator-saved catalogue when a provider's model endpoint
-// is temporarily unavailable.
-func (s *XiaoVideoService) mergeLiveVideoModelCapabilities(ctx context.Context, account *Account, adapter videoProviderAdapter, pricing []XiaoVideoPricingRule, byID map[string]map[string]any) (bool, error) {
-	if account == nil || adapter == nil {
-		return false, nil
-	}
-	if _, supported := adapter.Endpoint(videoOperationModels, ""); !supported {
-		return false, nil
-	}
+func (s *XiaoVideoService) videoModelCatalogue(ctx context.Context, account *Account, adapter videoProviderAdapter) ([]map[string]any, error) {
 	resp, requestErr := s.upstreamVideoOperation(ctx, account, videoOperationModels, "", "", "", nil, "", "")
 	if requestErr != nil {
-		return false, requestErr
+		return nil, requestErr
 	}
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 4<<20))
 	_ = resp.Body.Close()
 	if readErr != nil {
-		return false, ErrVideoUpstreamUnavailable.WithCause(readErr)
+		return nil, ErrVideoUpstreamUnavailable.WithCause(readErr)
 	}
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return false, upstreamVideoError(resp, raw)
+		return nil, upstreamVideoError(resp, raw)
 	}
 	models, decodeErr := adapter.DecodeModels(raw)
 	if decodeErr != nil {
-		return false, decodeErr
+		return nil, ErrVideoUpstreamUnavailable.WithCause(decodeErr)
+	}
+	return models, nil
+}
+
+// Resolve the same public aliases and per-account resolution intersections as
+// /models before combining accounts. A global price alone never grants access.
+func mergeVideoCapabilityCatalogue(byID map[string]map[string]any, account *Account, pricing []XiaoVideoPricingRule, tariffs videoTariffTable, catalogue []map[string]any) bool {
+	if len(catalogue) == 0 {
+		return false
+	}
+	for _, item := range catalogue {
+		if item["durations"] == nil && item["durations_seconds"] != nil {
+			item["durations"] = item["durations_seconds"]
+		}
+		if item["aspect_ratios"] == nil && item["ratios"] != nil {
+			item["aspect_ratios"] = item["ratios"]
+		}
+		if item["max_references"] == nil && (item["max_images"] != nil || item["max_videos"] != nil || item["max_audios"] != nil) {
+			item["max_references"] = map[string]any{"image": item["max_images"], "video": item["max_videos"], "audio": item["max_audios"]}
+		}
 	}
 	merged := false
-	for _, model := range models {
-		upstreamID := videoStringValue(model["id"])
-		if upstreamID == "" {
+	for id, capability := range pricedVideoModelsForAccount(account, pricing, catalogue, tariffs) {
+		if !account.IsModelSupported(id) {
 			continue
 		}
-		publicID := upstreamID
-		for _, rule := range pricing {
-			if resolveVideoUpstreamModel(account, rule.Model) == upstreamID {
-				publicID = rule.Model
-				break
-			}
-		}
-		// A model catalogue is not necessarily a capability catalogue. Only
-		// publish entries that contain at least one capability field.
-		if !hasVideoCapabilityMetadata(model) {
-			continue
-		}
-		copy := make(map[string]any, len(model)+1)
-		for key, value := range model {
-			copy[key] = value
-		}
-		copy["id"] = publicID
-		if _, exists := byID[publicID]; !exists {
-			byID[publicID] = copy
+		if existing, ok := byID[id]; ok {
+			mergePricedVideoModel(existing, capability)
+		} else {
+			byID[id] = capability
 		}
 		merged = true
 	}
-	return merged, nil
+	return merged
 }
 
 func hasVideoCapabilityMetadata(model map[string]any) bool {
@@ -508,53 +515,28 @@ func hasVideoCapabilityMetadata(model map[string]any) bool {
 	return false
 }
 
-// mergeStoredVideoCapabilities keeps capability-aware clients working for
-// providers that expose model metadata but no separate capabilities endpoint.
-// The administrator-supplied catalogue is already used for request validation,
-// so exposing the same data here avoids making the UI guess provider support.
-func mergeStoredVideoCapabilities(byID map[string]map[string]any, account *Account, pricing []XiaoVideoPricingRule) {
-	if account == nil {
-		return
+func (s *XiaoVideoService) Upload(ctx context.Context, owner VideoOwner, body io.Reader, contentType string, idempotencyKeys ...string) (*VideoMedia, error) {
+	idempotencyKey := ""
+	if len(idempotencyKeys) > 0 {
+		idempotencyKey = idempotencyKeys[0]
 	}
-	for upstreamID, capability := range videoCapabilitiesForAccount(account) {
-		upstreamID = strings.TrimSpace(upstreamID)
-		if upstreamID == "" {
-			continue
-		}
-		publicID := upstreamID
-		for _, rule := range pricing {
-			if resolveVideoUpstreamModel(account, rule.Model) == upstreamID {
-				publicID = rule.Model
-				break
-			}
-		}
-		copy := make(map[string]any, len(capability)+1)
-		for key, value := range capability {
-			copy[key] = value
-		}
-		copy["id"] = publicID
-		if _, exists := byID[publicID]; !exists {
-			byID[publicID] = copy
-		}
-	}
+	return s.UploadForModel(ctx, owner, body, contentType, "", "", idempotencyKey)
 }
 
-func (s *XiaoVideoService) Upload(ctx context.Context, owner VideoOwner, body io.Reader, contentType string, idempotencyKeys ...string) (*VideoMedia, error) {
-	account, release, err := s.selectVideoAccountForUpload(ctx, owner)
+func (s *XiaoVideoService) UploadForModel(ctx context.Context, owner VideoOwner, body io.Reader, contentType, model, bindMediaID, idempotencyKey string) (*VideoMedia, error) {
+	account, release, err := s.selectVideoAccountForUpload(ctx, owner, strings.TrimSpace(model), strings.TrimSpace(bindMediaID))
 	if err != nil {
 		return nil, err
 	}
 	defer release()
-	idempotencyKey := ""
-	if len(idempotencyKeys) > 0 {
-		idempotencyKey = strings.TrimSpace(idempotencyKeys[0])
-	}
+	idempotencyKey = strings.TrimSpace(idempotencyKey)
 	resp, err := s.upstreamVideoOperation(ctx, account, videoOperationUpload, "", "", contentType, body, "", videoUpstreamIdempotencyScope(owner.APIKeyID, idempotencyKey))
 	if err != nil {
 		return nil, err
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw = redactVideoLibrary(raw)
 	if readErr != nil {
 		return nil, ErrVideoUpstreamUnavailable.WithCause(readErr)
 	}
@@ -602,7 +584,18 @@ func (s *XiaoVideoService) Upload(ctx context.Context, owner VideoOwner, body io
 	return media, nil
 }
 
-func (s *XiaoVideoService) selectVideoAccountForUpload(ctx context.Context, owner VideoOwner) (*Account, func(), error) {
+func (s *XiaoVideoService) selectVideoAccountForUpload(ctx context.Context, owner VideoOwner, model, bindMediaID string) (*Account, func(), error) {
+	var fixed int64
+	if bindMediaID != "" {
+		media, err := s.repo.GetMediaForOwner(ctx, bindMediaID, owner.APIKeyID)
+		if err != nil {
+			return nil, func() {}, err
+		}
+		if media == nil || media.AccountID <= 0 || media.APIKeyID != owner.APIKeyID || (!media.ExpiresAt.IsZero() && !media.ExpiresAt.After(time.Now())) {
+			return nil, func() {}, ErrVideoResourceNotFound
+		}
+		fixed = media.AccountID
+	}
 	accounts, err := s.videoAccounts(ctx, owner.GroupID, true)
 	if err != nil {
 		return nil, func() {}, ErrVideoUpstreamUnavailable.WithCause(err)
@@ -611,7 +604,7 @@ func (s *XiaoVideoService) selectVideoAccountForUpload(ctx context.Context, owne
 	hasUploadCapableAccount := false
 	for i := range accounts {
 		adapter, adapterErr := videoProviderAdapterForAccount(&accounts[i])
-		if adapterErr != nil {
+		if adapterErr != nil || (fixed != 0 && fixed != accounts[i].ID) || !s.accountEligibleForVideo(owner, &accounts[i], model) || !videoUploadModelAvailable(&accounts[i], model) {
 			excluded[accounts[i].ID] = struct{}{}
 			continue
 		}
@@ -622,9 +615,28 @@ func (s *XiaoVideoService) selectVideoAccountForUpload(ctx context.Context, owne
 		hasUploadCapableAccount = true
 	}
 	if !hasUploadCapableAccount {
+		if fixed != 0 {
+			return nil, func() {}, ErrVideoMediaAccountMismatch
+		}
 		return nil, func() {}, ErrVideoUploadUnsupported
 	}
-	return s.selectVideoAccount(ctx, owner, "", 0, excluded)
+	return s.selectVideoAccount(ctx, owner, model, fixed, excluded)
+}
+
+func videoUploadModelAvailable(account *Account, model string) bool {
+	if model == "" {
+		return true
+	}
+	rules, err := account.XiaoVideoPricingRules()
+	if err != nil {
+		return false
+	}
+	for _, rule := range rules {
+		if rule.Model == model {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *XiaoVideoService) OpenMedia(ctx context.Context, owner VideoOwner, mediaID, rangeHeader, rawQuery string) (*http.Response, error) {
@@ -647,6 +659,10 @@ func (s *XiaoVideoService) OpenMedia(ctx context.Context, owner VideoOwner, medi
 }
 
 func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []byte, idempotencyKey string) (*VideoJob, error) {
+	return s.CreateWithReferences(ctx, owner, body, idempotencyKey, nil)
+}
+
+func (s *XiaoVideoService) CreateWithReferences(ctx context.Context, owner VideoOwner, body []byte, idempotencyKey string, resolve VideoReferenceResolver) (*VideoJob, error) {
 	if !s.Enabled() {
 		return nil, ErrVideoExecutionDisabled
 	}
@@ -664,70 +680,75 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 	if err != nil {
 		return nil, err
 	}
-	excluded := make(map[int64]struct{})
-	pricingUnavailable := false
-	for attempt := 0; attempt < 3; attempt++ {
-		account, release, selectErr := s.selectVideoAccount(ctx, owner, meta.Model, fixedAccountID, excluded)
+	// A submitted job survives price removal or a full account. Replays of
+	// uncertain submissions stay pinned to the original reservation and price.
+	var prior *VideoJob
+	if idempotencyKey != "" {
+		prior, err = s.repo.GetJobByIdempotency(ctx, owner.APIKeyID, idempotencyKey)
+		if err != nil && !errors.Is(err, ErrVideoResourceNotFound) {
+			return nil, err
+		}
+		if prior != nil {
+			if prior.RequestHash != requestHash {
+				return nil, ErrVideoIdempotencyConflict
+			}
+			if !strings.HasPrefix(prior.UpstreamJobID, videoCreatingUpstreamPrefix) && !strings.HasPrefix(prior.UpstreamJobID, videoRetryableUpstreamPrefix) {
+				return prior, nil
+			}
+			fixedAccountID = prior.AccountID
+			meta.Resolution, meta.Duration = prior.Resolution, prior.Duration
+		}
+	}
+	// Resolve only for new submissions. A replay of a completed job still
+	// works after reference deletion, and a new expiry cannot change its hash.
+	rewritten, err = resolveVideoLibrary(ctx, owner.UserID, rewritten, resolve)
+	if err != nil {
+		return nil, err
+	}
+	routes, spec, preauthorizationAmount, err := s.videoGenerationRoutes(ctx, owner, meta, fixedAccountID)
+	if err != nil {
+		return nil, err
+	}
+	attempts := 0
+	unsupported := false
+	for _, route := range routes {
+		if attempts >= 3 {
+			break
+		}
+		resolvedMeta := spec
+		upstreamBody, rewriteErr := rewriteVideoRequestForAccount(route.account, rewritten, resolveVideoUpstreamModel(route.account, meta.Model), spec.Resolution, spec.Duration)
+		if errors.Is(rewriteErr, ErrVideoOptionUnsupported) {
+			unsupported = true
+			continue
+		}
+		if rewriteErr != nil {
+			return nil, rewriteErr
+		}
+		account, release, selectErr := s.acquireVideoSlot(ctx, route.account)
+		if errors.Is(selectErr, ErrVideoCapacityExhausted) {
+			continue
+		}
 		if selectErr != nil {
 			return nil, selectErr
 		}
-		hasAPIKey := strings.TrimSpace(account.GetCredential("api_key")) != ""
-		hasBaseURL := strings.TrimSpace(account.GetCredential("base_url")) != ""
-		if !hasAPIKey || !hasBaseURL {
-			slog.WarnContext(ctx, "xiao_video.account_credentials_incomplete",
-				"account_id", account.ID,
-				"attempt", attempt+1,
-				"has_api_key", hasAPIKey,
-				"has_base_url", hasBaseURL,
-			)
-			release()
-			excluded[account.ID] = struct{}{}
-			continue
+		attempts++
+		reserved, created := prior, false
+		var reserveErr error
+		if reserved == nil {
+			reserved, created, reserveErr = s.reserveVideoJob(ctx, meta.MaxAmount, VideoJobReservation{
+				JobID:                  jobID,
+				AccountID:              account.ID,
+				Owner:                  owner,
+				IdempotencyKey:         idempotencyKey,
+				RequestHash:            requestHash,
+				Model:                  meta.Model,
+				Resolution:             resolvedMeta.Resolution,
+				Duration:               resolvedMeta.Duration,
+				AspectRatio:            meta.AspectRatio,
+				PreauthorizationAmount: preauthorizationAmount,
+				StorageRequested:       s.videoStorage != nil && s.videoStorage.SelectedForUser(owner.UserID),
+			})
 		}
-		preauthorizationAmount, resolvedResolution, resolvedDuration, pricingOK := account.XiaoVideoPriceWithReferenceVideo(
-			meta.Model, meta.Resolution, meta.Duration, meta.Audio,
-			meta.ReferenceVideo,
-		)
-		if !pricingOK {
-			slog.WarnContext(ctx, "xiao_video.account_pricing_unavailable",
-				"account_id", account.ID,
-				"attempt", attempt+1,
-			)
-			release()
-			pricingUnavailable = true
-			if fixedAccountID != 0 {
-				return nil, ErrVideoPricingUnavailable
-			}
-			excluded[account.ID] = struct{}{}
-			continue
-		}
-		resolvedMeta := meta
-		resolvedMeta.Resolution = resolvedResolution
-		resolvedMeta.Duration = resolvedDuration
-		upstreamBody, rewriteErr := rewriteVideoRequestForAccount(
-			account,
-			rewritten,
-			resolveVideoUpstreamModel(account, meta.Model),
-			resolvedMeta.Resolution,
-			resolvedMeta.Duration,
-		)
-		if rewriteErr != nil {
-			release()
-			return nil, rewriteErr
-		}
-		reserved, created, reserveErr := s.repo.ReserveJob(ctx, VideoJobReservation{
-			JobID:                  jobID,
-			AccountID:              account.ID,
-			Owner:                  owner,
-			IdempotencyKey:         idempotencyKey,
-			RequestHash:            requestHash,
-			Model:                  meta.Model,
-			Resolution:             resolvedMeta.Resolution,
-			Duration:               resolvedMeta.Duration,
-			AspectRatio:            meta.AspectRatio,
-			PreauthorizationAmount: preauthorizationAmount,
-			StorageRequested:       s.videoStorage != nil && s.videoStorage.SelectedForUser(owner.UserID),
-		})
 		if reserveErr != nil {
 			release()
 			if created {
@@ -748,6 +769,9 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 			retryAccount, accountErr := s.accountByID(ctx, reserved.AccountID)
 			if accountErr != nil {
 				return nil, accountErr
+			}
+			if !s.accountEligibleForVideo(owner, retryAccount, meta.Model) || !supportsVideoSpec(retryAccount, meta.Model, reserved.Resolution) {
+				return nil, ErrVideoUpstreamUnavailable
 			}
 			account, release, accountErr = s.acquireVideoSlot(ctx, retryAccount)
 			if accountErr != nil {
@@ -782,6 +806,9 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 		resp, requestErr := s.upstreamVideoOperation(ctx, account, videoOperationCreate, "", "", "application/json", bytes.NewReader(upstreamBody), "", videoUpstreamIdempotencyScope(owner.APIKeyID, idempotencyKey))
 		release()
 		if requestErr != nil {
+			if ctx.Err() == nil && isRetryableVideoTransportError(requestErr) {
+				s.routeHealth.record(account.ID, meta.Model, true)
+			}
 			if idempotencyKey != "" {
 				s.markVideoReservationRetryable(jobID)
 				if ctx.Err() != nil {
@@ -794,12 +821,12 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 				return nil, ctx.Err()
 			}
 			if fixedAccountID == 0 && isRetryableVideoTransportError(requestErr) {
-				excluded[account.ID] = struct{}{}
 				continue
 			}
 			return nil, requestErr
 		}
 		raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+		raw = redactVideoLibrary(raw)
 		_ = resp.Body.Close()
 		if readErr != nil {
 			if idempotencyKey != "" {
@@ -810,13 +837,15 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 			return nil, ErrVideoUpstreamUnavailable.WithCause(readErr)
 		}
 		if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-			if idempotencyKey != "" && resp.StatusCode >= 500 {
+			if retryableVideoStatus(resp.StatusCode) || resp.StatusCode == http.StatusUnauthorized || resp.StatusCode == http.StatusForbidden {
+				s.routeHealth.record(account.ID, meta.Model, true)
+			}
+			if !created || (idempotencyKey != "" && resp.StatusCode >= 500) {
 				s.markVideoReservationRetryable(jobID)
 				return nil, upstreamVideoError(resp, raw)
 			}
 			_ = s.repo.ReleaseJobReservation(context.Background(), jobID)
 			if fixedAccountID == 0 && retryableVideoStatus(resp.StatusCode) {
-				excluded[account.ID] = struct{}{}
 				continue
 			}
 			return nil, upstreamVideoError(resp, raw)
@@ -868,6 +897,7 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 			_ = s.repo.ReleaseJobReservation(context.Background(), jobID)
 			return nil, ErrVideoUpstreamUnavailable
 		}
+		s.routeHealth.record(account.ID, meta.Model, status == "failed")
 		upstreamCurrency := defaultString(videoStringValue(upstream["currency"]), "USD")
 		resolvedMeta = resolveVideoGenerationMeta(resolvedMeta, upstream)
 		job, finalizeErr := s.repo.FinalizeJobAndReconcileHold(ctx, VideoJobFinalization{
@@ -890,15 +920,30 @@ func (s *XiaoVideoService) Create(ctx context.Context, owner VideoOwner, body []
 		s.persistCompletedVideo(ctx, job)
 		return job, nil
 	}
-	if pricingUnavailable {
-		return nil, ErrVideoPricingUnavailable
+	if unsupported && attempts == 0 {
+		return nil, ErrVideoOptionUnsupported
 	}
 	slog.WarnContext(ctx, "xiao_video.account_attempts_exhausted",
 		"group_id", derefGroupID(owner.GroupID),
 		"model", meta.Model,
-		"excluded_accounts", len(excluded),
+		"attempts", attempts,
 	)
 	return nil, ErrVideoCapacityExhausted
+}
+
+func (s *XiaoVideoService) reserveVideoJob(ctx context.Context, maxAmount *float64, reservation VideoJobReservation) (*VideoJob, bool, error) {
+	// Allow rounding at 15 significant digits in the displayed quote, bounded
+	// below the smallest stored USD unit. A zero ceiling remains exact.
+	if maxAmount == nil || reservation.PreauthorizationAmount <= *maxAmount+math.Min(*maxAmount*5e-15, 1e-9) {
+		return s.repo.ReserveJob(ctx, reservation)
+	}
+	// A changed price cannot create a new hold. An earlier request under this
+	// key may already have a hold or a job, so use the normal replay checks.
+	existing, err := s.repo.GetJobByIdempotency(ctx, reservation.Owner.APIKeyID, reservation.IdempotencyKey)
+	if errors.Is(err, ErrVideoResourceNotFound) || (err == nil && existing == nil) {
+		return nil, false, ErrVideoPriceChanged
+	}
+	return existing, false, err
 }
 
 type videoGenerationMeta struct {
@@ -908,6 +953,7 @@ type videoGenerationMeta struct {
 	Duration       int
 	Audio          bool
 	ReferenceVideo bool
+	MaxAmount      *float64
 }
 
 func (s *XiaoVideoService) rewriteGenerationRequest(ctx context.Context, owner VideoOwner, body []byte) ([]byte, videoGenerationMeta, string, int64, error) {
@@ -920,6 +966,21 @@ func (s *XiaoVideoService) rewriteGenerationRequest(ctx context.Context, owner V
 	var trailing any
 	if err := decoder.Decode(&trailing); !errors.Is(err, io.EOF) {
 		return nil, videoGenerationMeta{}, "", 0, ErrVideoRequestInvalid
+	}
+	// This is a local spending limit, outside both the generation payload
+	// and its idempotency hash. An omitted ceiling preserves legacy behavior.
+	var maxAmount *float64
+	if raw, exists := request["max_amount"]; exists {
+		number, ok := raw.(json.Number)
+		if !ok {
+			return nil, videoGenerationMeta{}, "", 0, ErrVideoRequestInvalid
+		}
+		amount, err := number.Float64()
+		if err != nil || math.IsNaN(amount) || math.IsInf(amount, 0) || amount < 0 {
+			return nil, videoGenerationMeta{}, "", 0, ErrVideoRequestInvalid
+		}
+		maxAmount = &amount
+		delete(request, "max_amount")
 	}
 	allowed := map[string]struct{}{"model": {}, "prompt": {}, "generation_mode": {}, "quality": {}, "resolution": {}, "duration": {}, "seconds": {}, "aspect_ratio": {}, "audio": {}, "watermark": {}, "prompt_enhance": {}, "image_url": {}, "start_frame_url": {}, "end_frame_url": {}, "guidances": {}}
 	for key := range request {
@@ -939,7 +1000,7 @@ func (s *XiaoVideoService) rewriteGenerationRequest(ctx context.Context, owner V
 			return nil, videoGenerationMeta{}, "", 0, ErrVideoRequestInvalid
 		}
 	}
-	// CTMOAI and several OpenAI-compatible providers call this field
+	// Several OpenAI-compatible providers call this field
 	// "seconds". The public Gavin2API contract uses "duration", but accepting
 	// the alias keeps provider-native clients interoperable. Reject conflicting
 	// values instead of silently choosing one.
@@ -963,6 +1024,7 @@ func (s *XiaoVideoService) rewriteGenerationRequest(ctx context.Context, owner V
 		Resolution:     videoStringValue(request["resolution"]),
 		AspectRatio:    videoStringValue(request["aspect_ratio"]),
 		ReferenceVideo: requestContainsReferenceVideo(request),
+		MaxAmount:      maxAmount,
 	}
 	if prompt := videoStringValue(request["prompt"]); meta.Model == "" || prompt == "" {
 		return nil, meta, "", 0, ErrVideoRequestInvalid
@@ -1131,29 +1193,8 @@ func normalizeVideoGuidances(guidances map[string]any) error {
 // requestContainsReferenceVideo identifies the AIStartLab reference-video
 // shape without treating start/end frame images as video references.
 func requestContainsReferenceVideo(request map[string]any) bool {
-	guidances, ok := request["guidances"].(map[string]any)
-	if !ok {
-		return false
-	}
-	if items, ok := guidances["video_reference_base"].([]any); ok && len(items) > 0 {
-		return true
-	}
-	for _, rawItems := range guidances {
-		items, ok := rawItems.([]any)
-		if !ok {
-			continue
-		}
-		for _, rawItem := range items {
-			item, ok := rawItem.(map[string]any)
-			if !ok {
-				continue
-			}
-			if _, ok := item["video"].(map[string]any); ok {
-				return true
-			}
-		}
-	}
-	return false
+	guidances, _ := request["guidances"].(map[string]any)
+	return len(videoGuidanceURLs(guidances, "video_reference_base", "video")) > 0
 }
 
 func (s *XiaoVideoService) mapMediaURL(ctx context.Context, owner VideoOwner, value string) (string, int64, error) {
@@ -1234,6 +1275,7 @@ func (s *XiaoVideoService) Cancel(ctx context.Context, owner VideoOwner, jobID s
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, _ := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw = redactVideoLibrary(raw)
 	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
 		return nil, upstreamVideoError(resp, raw)
 	}
@@ -1435,6 +1477,7 @@ func (s *XiaoVideoService) refresh(ctx context.Context, job *VideoJob) (*VideoJo
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw = redactVideoLibrary(raw)
 	if readErr != nil {
 		return nil, ErrVideoUpstreamUnavailable.WithCause(readErr)
 	}
@@ -1484,6 +1527,7 @@ func (s *XiaoVideoService) fetchUpstreamJob(ctx context.Context, account *Accoun
 	}
 	defer func() { _ = resp.Body.Close() }()
 	raw, readErr := io.ReadAll(io.LimitReader(resp.Body, 2<<20))
+	raw = redactVideoLibrary(raw)
 	if readErr != nil {
 		return nil, nil, ErrVideoUpstreamUnavailable.WithCause(readErr)
 	}
@@ -1531,21 +1575,7 @@ func (s *XiaoVideoService) selectVideoAccount(ctx context.Context, owner VideoOw
 	if err != nil {
 		return nil, func() {}, ErrVideoUpstreamUnavailable.WithCause(err)
 	}
-	sort.SliceStable(accounts, func(i, j int) bool {
-		if accounts[i].Priority != accounts[j].Priority {
-			return accounts[i].Priority < accounts[j].Priority
-		}
-		switch {
-		case accounts[i].LastUsedAt == nil && accounts[j].LastUsedAt != nil:
-			return true
-		case accounts[i].LastUsedAt != nil && accounts[j].LastUsedAt == nil:
-			return false
-		case accounts[i].LastUsedAt != nil && accounts[j].LastUsedAt != nil && !accounts[i].LastUsedAt.Equal(*accounts[j].LastUsedAt):
-			return accounts[i].LastUsedAt.Before(*accounts[j].LastUsedAt)
-		default:
-			return accounts[i].ID < accounts[j].ID
-		}
-	})
+	sort.SliceStable(accounts, func(i, j int) bool { return videoAccountBefore(&accounts[i], &accounts[j]) })
 
 	eligible := 0
 	for i := range accounts {
@@ -1610,7 +1640,7 @@ func (s *XiaoVideoService) accountByID(ctx context.Context, id int64) (*Account,
 }
 
 func (s *XiaoVideoService) accountEligibleForVideo(owner VideoOwner, account *Account, model string) bool {
-	if account == nil || account.Platform != PlatformXiaoAPI || account.Type != AccountTypeAPIKey || account.XiaoVideoProtocol() == "" || !account.IsSchedulable() {
+	if account == nil || account.Platform != PlatformXiaoAPI || account.Type != AccountTypeAPIKey || !account.acceptsNewVideoJobs() || !account.IsSchedulable() {
 		return false
 	}
 	if model != "" && !account.IsModelSupported(model) {
@@ -1642,7 +1672,7 @@ func (s *XiaoVideoService) videoAccounts(ctx context.Context, groupID *int64, in
 	}
 	out := make([]Account, 0, len(accounts))
 	for _, account := range accounts {
-		if account.Platform != PlatformXiaoAPI || account.Type != AccountTypeAPIKey || account.XiaoVideoProtocol() == "" {
+		if account.Platform != PlatformXiaoAPI || account.Type != AccountTypeAPIKey || !account.acceptsNewVideoJobs() {
 			continue
 		}
 		if !includeTransient && !account.IsActive() {
@@ -1759,28 +1789,6 @@ func accountVideoEndpoint(rawBase, path string) (string, error) {
 	return base.String(), nil
 }
 
-func rewriteVideoRequest(body []byte, model, resolution string, duration int) ([]byte, error) {
-	model = strings.TrimSpace(model)
-	resolution = strings.TrimSpace(resolution)
-	if model == "" || resolution == "" || duration <= 0 {
-		return nil, ErrVideoRequestInvalid
-	}
-	var request map[string]any
-	decoder := json.NewDecoder(bytes.NewReader(body))
-	decoder.UseNumber()
-	if err := decoder.Decode(&request); err != nil {
-		return nil, ErrVideoRequestInvalid
-	}
-	request["model"] = model
-	request["resolution"] = resolution
-	request["duration"] = duration
-	rewritten, err := json.Marshal(request)
-	if err != nil {
-		return nil, ErrVideoRequestInvalid
-	}
-	return rewritten, nil
-}
-
 func rewriteVideoRequestForAccount(account *Account, body []byte, model, resolution string, duration int) ([]byte, error) {
 	adapter, err := videoProviderAdapterForAccount(account)
 	if err != nil {
@@ -1802,6 +1810,8 @@ func rewriteOpenAISoraVideoRequest(account *Account, body []byte, model, resolut
 	if videoStringValue(request["prompt_enhance"]) != "" {
 		return nil, ErrVideoOptionUnsupported
 	}
+	// Validate the effective duration, including defaults selected by pricing.
+	request["duration"] = duration
 	if err := validateAIStartLabRequestCapabilities(account, model, request); err != nil {
 		return nil, err
 	}
@@ -1889,6 +1899,15 @@ func validateAIStartLabRequestCapabilities(account *Account, model string, reque
 	if capability == nil {
 		return nil
 	}
+	return validateVideoInputs(capability, request)
+}
+
+func validateVideoInputs(capability, request map[string]any) error {
+	if duration := videoFloatValue(request["duration"]); duration > 0 {
+		if options := videoNumericValues(capability["durations"]); len(options) > 0 && !containsFloat64(options, duration) {
+			return ErrVideoOptionUnsupported
+		}
+	}
 	if aspectRatio := videoStringValue(request["aspect_ratio"]); aspectRatio != "" {
 		if values := videoStringSet(capability["aspect_ratios"]); len(values) > 0 {
 			if _, ok := values[aspectRatio]; !ok {
@@ -1900,6 +1919,8 @@ func validateAIStartLabRequestCapabilities(account *Account, model string, reque
 		if supported, ok := capability["supports_start_frame"].(bool); ok && !supported {
 			return ErrVideoOptionUnsupported
 		}
+	} else if required, _ := capability["requires_start_frame"].(bool); required {
+		return ErrVideoOptionUnsupported
 	}
 	if end := videoStringValue(request["end_frame_url"]); end != "" {
 		if supported, ok := capability["supports_end_frame"].(bool); ok && !supported {
@@ -1943,33 +1964,6 @@ func videoGuidanceURLs(guidances map[string]any, listKey, mediaKey string) []str
 		}
 	}
 	return urls
-}
-
-func videoCreatePath(account *Account) string {
-	adapter, err := videoProviderAdapterForAccount(account)
-	if err != nil {
-		return ""
-	}
-	endpoint, _ := adapter.Endpoint(videoOperationCreate, "")
-	return endpoint.Path
-}
-
-func videoJobPath(account *Account, upstreamID string) string {
-	adapter, err := videoProviderAdapterForAccount(account)
-	if err != nil {
-		return ""
-	}
-	endpoint, _ := adapter.Endpoint(videoOperationStatus, upstreamID)
-	return endpoint.Path
-}
-
-func videoContentPath(account *Account, upstreamID string) string {
-	adapter, err := videoProviderAdapterForAccount(account)
-	if err != nil {
-		return ""
-	}
-	endpoint, _ := adapter.Endpoint(videoOperationContent, upstreamID)
-	return endpoint.Path
 }
 
 func decodeVideoUpstreamResponse(account *Account, raw []byte) (map[string]any, error) {
@@ -2066,7 +2060,7 @@ func videoModelSuffix(model string) string {
 	return strings.TrimSpace(model)
 }
 
-func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRule, upstream []map[string]any) map[string]map[string]any {
+func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRule, upstream []map[string]any, tariffs videoTariffTable) map[string]map[string]any {
 	upstreamByID := make(map[string]map[string]any, len(upstream))
 	for _, item := range upstream {
 		if id := videoStringValue(item["id"]); id != "" {
@@ -2078,8 +2072,13 @@ func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRul
 		rulesByModel[rule.Model] = append(rulesByModel[rule.Model], rule)
 	}
 	out := make(map[string]map[string]any, len(rulesByModel))
+	supportsUploads := false
+	if adapter, err := videoProviderAdapterForAccount(account); err == nil {
+		_, supportsUploads = adapter.Endpoint(videoOperationUpload, "")
+	}
 	storedCapabilities := videoCapabilitiesForAccount(account)
 	for publicModel, rules := range rulesByModel {
+		referenceMultiplier := 1.0
 		upstreamModel := resolveVideoUpstreamModel(account, publicModel)
 		capability := upstreamVideoCapabilityByID(upstreamByID, upstreamModel)
 		if capability == nil {
@@ -2094,32 +2093,29 @@ func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRul
 		defaultResolution := ""
 		defaultDuration := 0
 		pricingVariants := make([]map[string]any, 0, len(rules))
+		priceOffers := make([]map[string]any, 0, len(rules))
 		for _, rule := range rules {
 			if len(supportedResolutions) > 0 {
 				if _, ok := supportedResolutions[rule.Resolution]; !ok {
 					continue
 				}
 			}
+			tariff, ok := tariffs[videoSpec{rule.Model, rule.Resolution}]
+			if !ok {
+				continue
+			}
 			resolutions = append(resolutions, rule.Resolution)
-			billingUnit := normalizeXiaoVideoBillingUnit(rule.BillingUnit)
-			if billingUnit == "" {
-				billingUnit = "per_second"
+			referenceMultiplier = math.Max(referenceMultiplier, tariff.ReferenceVideoMultiplier)
+			variant := map[string]any{
+				"billing_unit":               tariff.BillingUnit,
+				"resolution":                 rule.Resolution,
+				"unit_price":                 strconv.FormatFloat(tariff.UnitPrice, 'f', -1, 64),
+				"audio_unit_price":           "0",
+				"currency":                   "USD",
+				"reference_video_multiplier": tariff.ReferenceVideoMultiplier,
 			}
-			unitPrice := rule.PricePerSecond
-			if strings.TrimSpace(rule.BillingUnit) == "" && videoCapabilityBillingUnit(capability) == "per_request" {
-				// Early imports flattened a per-request price into a per-second rate.
-				// Reconstruct the task price so old accounts render correctly before
-				// their next administrator save.
-				billingUnit = "per_request"
-				unitPrice *= float64(rule.DefaultDuration)
-			}
-			pricingVariants = append(pricingVariants, map[string]any{
-				"billing_unit":     billingUnit,
-				"resolution":       rule.Resolution,
-				"unit_price":       strconv.FormatFloat(unitPrice, 'f', -1, 64),
-				"audio_unit_price": strconv.FormatFloat(rule.AudioPricePerSecond, 'f', -1, 64),
-				"currency":         "USD",
-			})
+			priceOffers = append(priceOffers, maps.Clone(variant))
+			pricingVariants = append(pricingVariants, variant)
 			if rule.DefaultResolution {
 				defaultResolution = rule.Resolution
 				defaultDuration = rule.DefaultDuration
@@ -2144,9 +2140,12 @@ func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRul
 			"owned_by":          "video",
 			"capability_source": account.XiaoVideoProtocol(),
 			"resolutions":       resolutions,
+			"supports_uploads":  supportsUploads,
+			"pricing_variants":  pricingVariants,
+			"price_offers":      priceOffers,
 		}
-		if multiplier := account.XiaoVideoReferenceVideoMultiplier(); multiplier > 1 {
-			model["reference_video_multiplier"] = multiplier
+		if referenceMultiplier > 1 {
+			model["reference_video_multiplier"] = referenceMultiplier
 		}
 		if defaultResolution != "" {
 			model["default_resolution"] = defaultResolution
@@ -2154,20 +2153,22 @@ func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRul
 		if defaultDuration > 0 {
 			model["default_duration"] = defaultDuration
 		}
-		if len(pricingVariants) > 0 {
-			model["pricing_variants"] = pricingVariants
-		}
 		// The live model catalogue is authoritative for capability fields. A
 		// provider can change limits independently of the administrator's saved
 		// snapshot (for example, H3 quantized currently returns max_videos=0 and
 		// max_audios=0). Use the saved capability only for fields the live model
 		// does not publish.
-		for _, key := range []string{"display_name", "generation_modes", "qualities", "default_quality", "supports_watermark", "default_aspect_ratio", "supports_guidances", "supports_start_frame", "requires_start_frame", "supports_end_frame", "max_references", "durations", "aspect_ratios"} {
+		for _, key := range []string{"display_name", "generation_modes", "qualities", "default_quality", "supports_watermark", "default_aspect_ratio"} {
 			if value, ok := capability[key]; ok {
 				model[key] = value
 			} else if value, ok := storedCapability[key]; ok {
 				model[key] = value
 			}
+		}
+		limits := videoPriceOfferCapabilities(capability, storedCapability)
+		maps.Copy(model, limits)
+		for _, offer := range priceOffers {
+			maps.Copy(offer, limits)
 		}
 		if account.XiaoVideoProtocol() != XiaoVideoProtocolOpenAISora &&
 			(seedanceSupportsGeneratedAudio(publicModel) || seedanceSupportsGeneratedAudio(upstreamModel)) {
@@ -2182,21 +2183,81 @@ func pricedVideoModelsForAccount(account *Account, pricing []XiaoVideoPricingRul
 	return out
 }
 
-func videoCapabilityBillingUnit(capability map[string]any) string {
-	if capability == nil {
-		return ""
+var videoOfferAspectRatio = regexp.MustCompile(`^(?:[0-9]+(?:\.[0-9]+)?:[0-9]+(?:\.[0-9]+)?|auto|adaptive)$`)
+
+// The live catalogue uses json.Number, while saved JSON can contain float64.
+// Convert numeric strings to numbers and reject malformed or fractional counts.
+func videoOfferCount(value any, minimum int) (any, bool) {
+	count, err := strconv.Atoi(videoStringValue(value))
+	if err != nil || count < minimum {
+		return nil, false
 	}
-	if pricing, ok := capability["pricing"].(map[string]any); ok {
-		if unit := videoStringValue(pricing["mode"]); unit != "" {
-			return normalizeXiaoVideoBillingUnit(unit)
+	if _, ok := value.(float64); ok {
+		return value, true
+	}
+	return count, true
+}
+
+// Only public, typed capability values belong to an offer. Provider metadata
+// (including arbitrary fields inside max_references) must stay private.
+func videoPriceOfferCapabilities(live, stored map[string]any) map[string]any {
+	value := func(key string) any {
+		if v, ok := live[key]; ok {
+			return v
+		}
+		return stored[key]
+	}
+	out := make(map[string]any)
+	for _, key := range []string{"supports_guidances", "supports_start_frame", "requires_start_frame", "supports_end_frame"} {
+		if enabled, ok := value(key).(bool); ok {
+			out[key] = enabled
 		}
 	}
-	for _, key := range []string{"billing_unit", "cost_unit"} {
-		if unit := videoStringValue(capability[key]); unit != "" {
-			return normalizeXiaoVideoBillingUnit(unit)
+	refs := make(map[string]any)
+	for _, key := range []string{"image", "video", "audio"} {
+		switch raw := value("max_references").(type) {
+		case map[string]any:
+			if count, ok := videoOfferCount(raw[key], 0); ok {
+				refs[key] = count
+			}
+		case map[string]int:
+			if count, ok := raw[key]; ok && count >= 0 {
+				refs[key] = count
+			}
 		}
 	}
-	return ""
+	if len(refs) > 0 {
+		out["max_references"] = refs
+	}
+	var durations []any
+	switch values := value("durations").(type) {
+	case []any:
+		for _, v := range values {
+			if seconds, ok := videoOfferCount(v, 1); ok {
+				durations = append(durations, seconds)
+			}
+		}
+	case []int, []float64:
+		for _, v := range videoNumericValues(values) {
+			if seconds, ok := videoOfferCount(v, 1); ok {
+				durations = append(durations, seconds)
+			}
+		}
+	}
+	if len(durations) > 0 {
+		out["durations"] = durations
+	}
+	var ratios []string
+	for ratio := range videoStringSet(value("aspect_ratios")) {
+		if videoOfferAspectRatio.MatchString(ratio) {
+			ratios = append(ratios, ratio)
+		}
+	}
+	if len(ratios) > 0 {
+		sort.Strings(ratios)
+		out["aspect_ratios"] = ratios
+	}
+	return out
 }
 
 func videoStringSet(value any) map[string]struct{} {
@@ -2240,6 +2301,9 @@ func videoFloatValue(value any) float64 {
 }
 
 func mergePricedVideoModel(target, source map[string]any) {
+	if source["supports_uploads"] == true {
+		target["supports_uploads"] = true
+	}
 	resolutions := videoStringSet(target["resolutions"])
 	for resolution := range videoStringSet(source["resolutions"]) {
 		resolutions[resolution] = struct{}{}
@@ -2257,7 +2321,38 @@ func mergePricedVideoModel(target, source map[string]any) {
 	} else if sourceSource != "" && sourceSource != targetSource {
 		target["capability_source"] = "mixed"
 	}
-	for _, key := range []string{"display_name", "default_resolution", "default_duration", "default_aspect_ratio", "default_quality", "pricing_variants", "supports_guidances", "supports_start_frame", "requires_start_frame", "supports_end_frame", "max_references", "supports_watermark"} {
+	// Older clients read one price per resolution. Keep the first one, but
+	// publish every account's independently priced offer for newer clients.
+	if incoming, ok := source["pricing_variants"].([]map[string]any); ok {
+		variants, _ := target["pricing_variants"].([]map[string]any)
+		seen := make(map[string]bool, len(variants))
+		for _, variant := range variants {
+			seen[videoStringValue(variant["resolution"])] = true
+		}
+		for _, variant := range incoming {
+			resolution := videoStringValue(variant["resolution"])
+			if !seen[resolution] {
+				variants = append(variants, variant)
+				seen[resolution] = true
+			}
+		}
+		target["pricing_variants"] = variants
+	}
+	if incoming, ok := source["price_offers"].([]map[string]any); ok {
+		offers, _ := target["price_offers"].([]map[string]any)
+		target["price_offers"] = append(offers, incoming...)
+	}
+	// The model picker needs the union of features. A start frame is mandatory
+	// only if every route requires it. Individual offers keep their own limits.
+	for _, key := range []string{"supports_guidances", "supports_start_frame", "supports_end_frame", "supports_watermark"} {
+		if source[key] == true || (target[key] == nil && source[key] != nil) {
+			target[key] = source[key]
+		}
+	}
+	if target["requires_start_frame"] != nil || source["requires_start_frame"] != nil {
+		target["requires_start_frame"] = target["requires_start_frame"] == true && source["requires_start_frame"] == true
+	}
+	for _, key := range []string{"display_name", "default_resolution", "default_duration", "default_aspect_ratio", "default_quality"} {
 		if _, exists := target[key]; exists {
 			continue
 		}
@@ -2315,14 +2410,14 @@ func mergePricedVideoModel(target, source map[string]any) {
 	}
 	if sourceReferences, ok := source["max_references"].(map[string]any); ok {
 		targetReferences, _ := target["max_references"].(map[string]any)
+		// The per-account offers retain their original limits.
+		targetReferences = maps.Clone(targetReferences)
 		if targetReferences == nil {
 			targetReferences = make(map[string]any)
 		}
 		for key, value := range sourceReferences {
-			if sourceCount, ok := value.(float64); ok {
-				if targetCount, ok := targetReferences[key].(float64); !ok || sourceCount > targetCount {
-					targetReferences[key] = sourceCount
-				}
+			if current, ok := targetReferences[key]; !ok || videoFloatValue(value) > videoFloatValue(current) {
+				targetReferences[key] = value
 			}
 		}
 		target["max_references"] = targetReferences
@@ -2440,9 +2535,10 @@ func (r *XiaoVideoRuntime) Start() {
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	r.cancel = cancel
-	r.done = make(chan struct{})
+	done := make(chan struct{})
+	r.done = done
 	go func() {
-		defer close(r.done)
+		defer close(done)
 		interval := time.Duration(r.cfg.VideoAPI.ReconcileIntervalSeconds) * time.Second
 		if interval < 5*time.Second {
 			interval = 30 * time.Second
@@ -2454,7 +2550,10 @@ func (r *XiaoVideoRuntime) Start() {
 			case <-ctx.Done():
 				return
 			case <-ticker.C:
-				_ = r.svc.Reconcile(ctx, r.cfg.VideoAPI.ReconcileBatchSize)
+				if release.ProcessTasks.Begin() {
+					_ = r.svc.Reconcile(ctx, r.cfg.VideoAPI.ReconcileBatchSize)
+					release.ProcessTasks.Done()
+				}
 			}
 		}
 	}()

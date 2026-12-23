@@ -96,6 +96,25 @@ describe('DateRangePicker', () => {
     ])
   })
 
+  it('shifts the panel left near the right edge to fit both date fields', async () => {
+    const wrapper = mount(DateRangePicker, {
+      props: { startDate: '2026-12-01', endDate: '2026-12-02' },
+      global: { stubs: { Icon: true, teleport: true } }
+    })
+    try {
+      vi.spyOn(wrapper.element, 'getBoundingClientRect').mockReturnValue(
+        new DOMRect(window.innerWidth - 124, 40, 100, 34)
+      )
+      await wrapper.get('.date-picker-trigger').trigger('click')
+      const panel = wrapper.get<HTMLElement>('.date-picker-dropdown').element
+      expect(panel.style.minWidth).toBe('320px')
+      expect(parseFloat(panel.style.left) + parseFloat(panel.style.maxWidth)).toBe(window.innerWidth - 8)
+      expect(parseFloat(panel.style.maxWidth)).toBeGreaterThanOrEqual(320)
+    } finally {
+      wrapper.unmount()
+    }
+  })
+
   // 回归：下拉弹层曾被下方卡片遮挡（z-index 受 .card 层叠上下文限制），
   // 修复方式是 Teleport 到 body + position: fixed + 全局弹层 z-index。
   it('teleports the dropdown to body with fixed positioning and a modal-level z-index', async () => {

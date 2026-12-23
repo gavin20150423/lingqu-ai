@@ -4,7 +4,7 @@
       <div
         v-if="displayedAnnouncement"
         class="announcement-popup"
-        :data-user-theme="theme"
+        data-user-theme="business"
       >
         <div
           class="announcement-popup__dialog"
@@ -65,13 +65,11 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, watch } from 'vue'
-import { storeToRefs } from 'pinia'
 import { useI18n } from 'vue-i18n'
 import { marked } from 'marked'
 import DOMPurify from 'dompurify'
 import Icon from '@/components/icons/Icon.vue'
 import { useAnnouncementStore } from '@/stores/announcements'
-import { useUserThemeStore } from '@/stores/userTheme'
 import { formatRelativeWithDateTime } from '@/utils/format'
 import type { Announcement, UserAnnouncement } from '@/types'
 
@@ -91,8 +89,6 @@ const emit = defineEmits<{
 
 const { t } = useI18n()
 const announcementStore = useAnnouncementStore()
-const userThemeStore = useUserThemeStore()
-const { theme } = storeToRefs(userThemeStore)
 const displayedAnnouncement = computed(() => (
   props.preview ? props.announcement : announcementStore.currentPopup
 ))

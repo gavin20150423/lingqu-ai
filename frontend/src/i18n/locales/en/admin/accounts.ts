@@ -237,6 +237,7 @@ export default {
       status: {
         active: 'Active',
         inactive: 'Inactive',
+        disabled: 'Disabled',
         expired: 'Expired',
         error: 'Error',
         cooldown: 'Cooldown',
@@ -797,7 +798,7 @@ export default {
         modelRestrictionDisabledByPassthrough: 'Automatic passthrough ignores model restrictions by default. Enable "Filter passthrough accounts by model" to use them for account selection only.',
       },
       xiaoapi: {
-        baseUrlHint: 'Enter the configurable XiaoAPI video upstream URL',
+        baseUrlHint: 'Enter the OpenAI / Sora compatible video upstream URL',
         apiKeyHint: 'Enter the API key issued by this video upstream',
         modelMapping: 'Model mapping',
         addMapping: 'Add mapping',
@@ -815,12 +816,12 @@ export default {
         audioPricePerRequest: 'Audio / request',
         defaultDuration: 'Default seconds',
         defaultResolution: 'Default',
-        baseUrlRequired: 'XiaoAPI upstream Base URL is required.',
+        baseUrlRequired: 'A video upstream Base URL is required.',
         validation: {
           required: 'Add at least one video price.',
           modelRequired: 'Every video price requires a public model.',
           resolutionRequired: 'Every video price requires a resolution.',
-          priceInvalid: 'Price per second must be zero or greater.',
+          priceInvalid: 'Enter a unit price or explicitly enter 0 for free use.',
           audioPriceInvalid: 'Audio price per second must be zero or greater.',
           durationInvalid: 'Default duration must be an integer from 1 to 3600 seconds.',
           duplicateRule: 'The same model and resolution cannot be priced twice.',

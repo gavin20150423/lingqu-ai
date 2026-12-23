@@ -23,6 +23,10 @@ type User struct {
 	Concurrency    int
 	Status         string
 	AllowedGroups  []int64
+	// Populated only for the full administrator's user directory.
+	MediaTier       string               `json:"-"`
+	LifetimeSpend   float64              `json:"-"`
+	ExclusiveGroups []UserExclusiveGroup `json:"-"`
 	// RestrictPublicGroups narrows the public groups this user may bind to the
 	// ones listed in AllowedGroups. False keeps the default, where every public
 	// group is bindable.
@@ -69,6 +73,11 @@ type User struct {
 
 	APIKeys       []APIKey
 	Subscriptions []UserSubscription
+}
+
+type UserExclusiveGroup struct {
+	ID   int64  `json:"id"`
+	Name string `json:"name"`
 }
 
 func (u *User) IsAdmin() bool {

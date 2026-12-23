@@ -306,7 +306,7 @@ func (s *GeminiMessagesCompatService) isAccountUsableForRequestWithPrecheck(
 
 	// 速率限制预检
 	// Rate limit precheck
-	if !(s.cfg != nil && s.cfg.Gateway.IgnoreAccountCooldowns) && !s.passesRateLimitPreCheckWithCache(ctx, account, requestedModel, precheckResult) {
+	if (s.cfg == nil || !s.cfg.Gateway.IgnoreAccountCooldowns) && !s.passesRateLimitPreCheckWithCache(ctx, account, requestedModel, precheckResult) {
 		return false
 	}
 

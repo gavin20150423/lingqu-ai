@@ -30,6 +30,18 @@ func TestChannelToResponse_NilInput(t *testing.T) {
 	require.Nil(t, channelToResponse(nil))
 }
 
+func TestChannelUpdateVersionRoundTrip(t *testing.T) {
+	now := time.Date(2026, 8, 20, 15, 30, 10, 123456000, time.UTC)
+	resp := channelToResponse(&service.Channel{UpdatedAt: now})
+	require.Equal(t, "2026-08-20T15:30:10Z", resp.UpdatedAt)
+	raw, err := json.Marshal(resp)
+	require.NoError(t, err)
+	var req updateChannelRequest
+	require.NoError(t, json.Unmarshal(raw, &req))
+	require.NotNil(t, req.Version)
+	require.True(t, now.Equal(*req.Version))
+}
+
 func TestChannelToResponse_FullChannel(t *testing.T) {
 	now := time.Date(2025, 6, 1, 12, 0, 0, 0, time.UTC)
 	ch := &service.Channel{
@@ -744,8 +756,21 @@ func TestUpdateChannelRequest_ClearFlagsWireContract(t *testing.T) {
 		require.NoError(t, json.Unmarshal([]byte(`{"name":"国模"}`), &req))
 		require.Nil(t, req.ModelPricing)
 		require.Nil(t, req.AccountStatsPricingRules)
+		require.Nil(t, req.ApplyPricingToAccountStats)
 		require.Nil(t, req.ClearModelPricing)
 		require.Nil(t, req.ClearAccountStatsPricingRules)
+	})
+
+	t.Run("仅提交统计开关时保留显式 false 及未提交的价格和配置", func(t *testing.T) {
+		var req updateChannelRequest
+		require.NoError(t, json.Unmarshal([]byte(`{"apply_pricing_to_account_stats":false}`), &req))
+		require.NotNil(t, req.ApplyPricingToAccountStats)
+		require.False(t, *req.ApplyPricingToAccountStats)
+		require.Nil(t, req.ModelPricing)
+		require.Nil(t, req.AccountStatsPricingRules)
+		require.Nil(t, req.GroupIDs)
+		require.Nil(t, req.ModelMapping)
+		require.Nil(t, req.FeaturesConfig)
 	})
 
 	t.Run("显式空数组解析为非 nil 空切片", func(t *testing.T) {

@@ -11,6 +11,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/stretchr/testify/require"
 )
 
@@ -191,6 +192,17 @@ func TestCleanupStaleProcessSlots_DelegatesPrefix(t *testing.T) {
 	svc := NewConcurrencyService(cache)
 	require.NoError(t, svc.CleanupStaleProcessSlots(context.Background()))
 	require.Equal(t, RequestIDPrefix(), cache.cleanupPrefix)
+}
+
+func TestReleaseStandbyPreservesLiveConcurrencySlots(t *testing.T) {
+	var tasks release.Background
+	cold := &trackingConcurrencyCache{}
+	provideConcurrencyService(cold, nil, nil, &tasks)
+	require.Equal(t, RequestIDPrefix(), cold.cleanupPrefix)
+	tasks.Quiesce()
+	standby := &trackingConcurrencyCache{}
+	provideConcurrencyService(standby, nil, nil, &tasks)
+	require.Empty(t, standby.cleanupPrefix)
 }
 
 func TestAcquireAccountSlot_Success(t *testing.T) {

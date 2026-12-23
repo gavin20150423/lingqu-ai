@@ -6,7 +6,8 @@ import {
   resetPlatformCatalog,
   setPlatformCatalog
 } from '@/constants/platformCatalog'
-import ChannelsView from '@/views/admin/ChannelsView.vue'
+import ChannelRules from '@/components/admin/channel/ChannelRules.vue'
+import type { Channel } from '@/api/admin/channels'
 
 const { listChannels, getGroups, syncPricingModels, showSuccess, showError } = vi.hoisted(() => ({
   listChannels: vi.fn(),
@@ -31,18 +32,15 @@ vi.mock('vue-i18n', async () => ({
   useI18n: () => ({ t: (key: string) => key })
 }))
 
-function mountView() {
-  return mount(ChannelsView, {
+function mountView(platform: string) {
+  return mount(ChannelRules, {
+    props: {
+      platform,
+      groups: [],
+      channel: { id: 1, name: 'Sync', group_ids: [], model_pricing: [], account_stats_pricing_rules: [] } as unknown as Channel
+    },
     global: {
       stubs: {
-        AppLayout: defineComponent({ template: '<main><slot /></main>' }),
-        TablePageLayout: defineComponent({
-          template: '<section><slot name="filters" /><slot name="table" /><slot name="pagination" /></section>'
-        }),
-        BaseDialog: defineComponent({
-          props: ['show'],
-          template: '<section v-if="show"><slot /><slot name="footer" /></section>'
-        }),
         PricingEntryCard: defineComponent({
           props: ['entry'],
           template: '<div class="pricing-entry">{{ entry.models.join(", ") }}</div>'
@@ -59,20 +57,6 @@ function mountView() {
     }
   })
 }
-
-async function openDialog(wrapper: ReturnType<typeof mountView>) {
-  await flushPromises()
-  await wrapper.findAll('button').find(button => button.text() === 'admin.channels.createChannel')!.trigger('click')
-  await flushPromises()
-}
-
-async function enablePlatform(wrapper: ReturnType<typeof mountView>, platform: string) {
-  const label = wrapper.findAll('label').find(label => label.text() === `admin.groups.platforms.${platform}`)
-  expect(label).toBeDefined()
-  await label!.get('input[type="checkbox"]').setValue(true)
-  await wrapper.findAll('button.channel-tab').find(button => button.text() === `admin.groups.platforms.${platform}`)!.trigger('click')
-}
-
 function visibleSyncButtons(wrapper: ReturnType<typeof mountView>) {
   return wrapper.findAll('button').filter(button => button.isVisible() && [
     'admin.channels.form.syncLatestModels',
@@ -80,7 +64,7 @@ function visibleSyncButtons(wrapper: ReturnType<typeof mountView>) {
   ].includes(button.text()))
 }
 
-describe('ChannelsView pricing model sync', () => {
+describe('Price Center pricing model sync', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     localStorage.clear()
@@ -100,9 +84,7 @@ describe('ChannelsView pricing model sync', () => {
     ['command_code', false],
     ['cline', false]
   ] as const)('offers pricing model sync for %s only when its pricing catalog exists', async (platform, expected) => {
-    const wrapper = mountView()
-    await openDialog(wrapper)
-    await enablePlatform(wrapper, platform)
+    const wrapper = mountView(platform)
 
     expect(visibleSyncButtons(wrapper)).toHaveLength(expected ? 1 : 0)
     expect(syncPricingModels).not.toHaveBeenCalled()
@@ -115,9 +97,7 @@ describe('ChannelsView pricing model sync', () => {
       ...BUILTIN_PLATFORM_CATALOG,
       platforms: [...BUILTIN_PLATFORM_CATALOG.platforms, platform]
     })
-    const wrapper = mountView()
-    await openDialog(wrapper)
-    await enablePlatform(wrapper, platform.id)
+    const wrapper = mountView(platform.id)
     expect(visibleSyncButtons(wrapper)).toHaveLength(0)
 
     setPlatformCatalog({
@@ -132,12 +112,9 @@ describe('ChannelsView pricing model sync', () => {
   it('blocks additional syncs while one request is in flight and adds its models once', async () => {
     let resolveSync!: (value: { models: string[] }) => void
     syncPricingModels.mockReturnValue(new Promise(resolve => { resolveSync = resolve }))
-    const wrapper = mountView()
-    await openDialog(wrapper)
-    await enablePlatform(wrapper, 'openai')
+    const wrapper = mountView('openai')
     await visibleSyncButtons(wrapper)[0].trigger('click')
     await visibleSyncButtons(wrapper)[0].trigger('click')
-    await enablePlatform(wrapper, 'opencode_go')
 
     expect(visibleSyncButtons(wrapper)[0].attributes('disabled')).toBeDefined()
     await visibleSyncButtons(wrapper)[0].trigger('click')

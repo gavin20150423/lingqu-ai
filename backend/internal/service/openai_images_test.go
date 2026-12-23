@@ -155,7 +155,7 @@ func TestOpenAIImagesNonStreamingJSONDoesNotWaitForEOF(t *testing.T) {
 	select {
 	case <-done:
 	case <-time.After(500 * time.Millisecond):
-		responseBody.Close()
+		_ = responseBody.Close()
 		t.Fatal("non-streaming image response waited for a delayed EOF")
 	}
 	require.NoError(t, forwardErr)

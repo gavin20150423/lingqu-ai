@@ -45,8 +45,9 @@ func TestAccountTestServiceXiaoAPIUsesReadOnlyModelsProbe(t *testing.T) {
 		Type:        AccountTypeAPIKey,
 		Concurrency: 2,
 		Credentials: map[string]any{
-			"base_url": "https://provider.example/custom/v1",
-			"api_key":  "provider-secret",
+			"base_url":                     "https://provider.example/custom/v1",
+			"api_key":                      "provider-secret",
+			XiaoVideoProtocolCredentialKey: XiaoVideoProtocolOpenAISora,
 			XiaoVideoPricingCredentialKey: []any{
 				map[string]any{"model": "public-video", "resolution": "720p", "price_per_second": 1, "default_duration": 4},
 			},

@@ -20,7 +20,7 @@ func TestApplySubscriptionPlanCopiesAuthoritativeTierSnapshot(t *testing.T) {
 		SetDailyLimitUsd(120).
 		SetWeeklyLimitUsd(420).
 		SetMonthlyLimitUsd(1500).
-		SetEntitlements(map[string]interface{}{"gpt": float64(1500)}).
+		SetEntitlements(map[string]any{"gpt": float64(1500)}).
 		Save(context.Background())
 	require.NoError(t, err)
 

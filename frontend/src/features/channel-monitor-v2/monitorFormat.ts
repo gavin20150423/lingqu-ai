@@ -6,8 +6,17 @@
  * request/error/token counts in user-facing surfaces.
  */
 
-import type { HealthScoreBand, HealthState, MonitorHealth } from '@/api/channelMonitorV2'
+import type { HealthScoreBand, HealthState, MonitorHealth, MonitorMetric } from '@/api/channelMonitorV2'
 import { formatCompactNumber } from '@/utils/format'
+
+// Public snapshots redact counts and can hide throughput. Rates, latency and
+// the server's health assessment remain usable evidence of actual samples.
+export function hasMonitorSamples(metrics: MonitorMetric, health?: MonitorHealth): boolean {
+  return health?.score != null || (health?.overall != null && health.overall !== 'unknown') ||
+    metrics.request_count > 0 || metrics.rpm > 0 || metrics.tpm > 0 ||
+    metrics.error_rate > 0 || metrics.cache_rate > 0 ||
+    metrics.ttft?.p50_ms != null || metrics.duration?.p50_ms != null
+}
 
 export function monitorIntlLocale(): string {
   if (typeof document !== 'undefined') {

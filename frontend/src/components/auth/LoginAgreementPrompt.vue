@@ -60,7 +60,7 @@
 
   <Teleport to="body">
     <Transition name="agreement-fade">
-      <div v-if="dialogVisible" class="agreement-overlay dark">
+      <div v-if="dialogVisible" class="agreement-overlay">
         <section ref="panel" class="agreement-panel" role="dialog" aria-modal="true"
                  aria-labelledby="agreement-title" aria-describedby="agreement-description"
                  tabindex="-1" @keydown.esc.prevent.stop="emit('reject')" @keydown.tab="trapTab">
@@ -249,6 +249,23 @@ function documentIcon(index: number, title: string): 'document' | 'shield' | 'gl
 }
 .agreement-actions .agree:hover { box-shadow: 0 0 20px #79cfff30; }
 .agreement-panel :is(button,a):focus-visible { outline: 2px solid #a6e7ff; outline-offset: 2px; }
+html:not(.dark) .agreement-check input { accent-color:#315dcc; outline-color:#315dcc }
+html:not(.dark) :is(.agreement-check label,.agreement-check p,.agreement-notice p,.agreement-panel p) { color:#455a76 }
+html:not(.dark) :is(.agreement-check a,.agreement-notice svg,.agreement-panel a svg) { color:#2659c3 }
+html:not(.dark) .agreement-notice { background:#f0f6ff; border-color:#c8daf5 }
+html:not(.dark) :is(.agreement-notice button,.agreement-shield) { background:#e1edff; color:#2659c3; border-color:#bed5ff }
+html:not(.dark) .agreement-overlay { background:#1a2e4f55 }
+html:not(.dark) .agreement-panel {
+  background:#fff;
+  border-color:#dce4f0;
+  box-shadow:0 20px 70px #1a376733;
+  color:#182438;
+}
+html:not(.dark) :is(.agreement-panel a,.agreement-actions button) { background:#f7f9fc; color:#273e61; border-color:#dce4f0 }
+html:not(.dark) :is(.agreement-panel a,.agreement-actions button):hover { background:#edf3ff; border-color:#b2caec }
+html:not(.dark) .agreement-actions .agree { background:#315dcc; color:white; border-color:transparent }
+html:not(.dark) .agreement-actions .agree:hover { background:#254fb8 }
+html:not(.dark) .agreement-panel :is(button,a):focus-visible { outline-color:#315dcc }
 .agreement-fade-enter-active,
 .agreement-fade-leave-active {
   transition: opacity 0.18s ease;

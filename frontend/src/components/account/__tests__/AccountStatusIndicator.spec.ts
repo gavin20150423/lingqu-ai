@@ -2,6 +2,8 @@ import { describe, expect, it, vi } from 'vitest'
 import { mount } from '@vue/test-utils'
 import AccountStatusIndicator from '../AccountStatusIndicator.vue'
 import type { Account } from '@/types'
+import zh from '@/i18n/locales/zh/admin/accounts'
+import en from '@/i18n/locales/en/admin/accounts'
 
 vi.mock('vue-i18n', async () => {
   const actual = await vi.importActual<typeof import('vue-i18n')>('vue-i18n')
@@ -51,6 +53,16 @@ function makeAccount(overrides: Partial<Account>): Account {
 }
 
 describe('AccountStatusIndicator', () => {
+  it.each(['active', 'inactive', 'disabled', 'error'] as const)('账号状态 %s 在中英文界面均有对应文案', (status) => {
+    const wrapper = mount(AccountStatusIndicator, {
+      props: { account: makeAccount({ status }) },
+      global: { stubs: { Icon: true } },
+    })
+    expect(wrapper.text()).toContain(`admin.accounts.status.${status}`)
+    expect(zh.accounts.status[status]).toMatch(/\S/)
+    expect(en.accounts.status[status]).toMatch(/\S/)
+  })
+
   it('Claude 5 系列模型限流时显示 Opus 和 Sonnet 的短别名', () => {
     const wrapper = mount(AccountStatusIndicator, {
       props: {

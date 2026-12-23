@@ -105,6 +105,11 @@ export default defineConfig(({ mode }) => {
       'vue-i18n': 'vue-i18n/dist/vue-i18n.runtime.esm-bundler.js'
     }
   },
+  optimizeDeps: {
+    // Worker-only imports should not trigger a full page reload on the first attachment.
+    include: ['xlsx', 'fflate', 'pdfjs-dist', 'quickjs-emscripten-core', '@jitl/quickjs-wasmfile-release-sync']
+  },
+  worker: { format: 'es' },
   build: {
     outDir: '../backend/internal/web/dist',
     emptyOutDir: true,
@@ -116,6 +121,9 @@ export default defineConfig(({ mode }) => {
          */
         manualChunks(id: string) {
           if (id.includes('node_modules')) {
+            // Load document parsers only when the user selects that file type.
+            if (id.includes('/pdfjs-dist/')) return 'vendor-pdf'
+            if (id.includes('/fflate/')) return 'vendor-fflate'
             // Vue 核心库
             if (
               id.includes('/vue/') ||
@@ -160,6 +168,7 @@ export default defineConfig(({ mode }) => {
       host: '0.0.0.0',
       port: devPort,
       proxy: {
+        '/web_search': { target: backendUrl, changeOrigin: true },
         '/api': {
           target: backendUrl,
           changeOrigin: true

@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest'
 
-import { getExpirationDateRelation, getRemainingExpiryDuration } from '../subscriptionQuota'
+import type { UserSubscription } from '@/types'
+import { getExpirationDateRelation, getRemainingExpiryDuration, subscriptionQuotas } from '../subscriptionQuota'
 
 describe('subscription expiry timing', () => {
   it('uses local calendar dates for today and tomorrow', () => {
@@ -60,5 +61,25 @@ describe('subscription expiry timing', () => {
       unit: 'days',
       days: 2
     })
+  })
+})
+
+describe('subscription quotas in billing and usage', () => {
+  const item = {
+    daily_usage_usd: 20,
+    daily_limit_usd: 50,
+    group: { daily_limit_usd: 30, monthly_limit_usd: 120 }
+  } as UserSubscription
+
+  it('uses plan limits and leaves unlimited windows out', () => {
+    expect(subscriptionQuotas({ ...item, plan_id: 4 })).toMatchObject([
+      { key: 'daily', limit: 50, used: 20, percentage: 40 }
+    ])
+  })
+
+  it('inherits missing limits only for a legacy subscription', () => {
+    expect(subscriptionQuotas(item)).toMatchObject([
+      { key: 'daily', limit: 50 }, { key: 'monthly', limit: 120, percentage: 0 }
+    ])
   })
 })

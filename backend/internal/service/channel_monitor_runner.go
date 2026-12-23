@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/Wei-Shaw/sub2api/internal/release"
 	"github.com/alitto/pond/v2"
 )
 
@@ -268,9 +269,15 @@ func (r *ChannelMonitorRunner) fire(ctx context.Context, task *scheduledMonitor)
 			"monitor_id", task.id, "name", task.name)
 		return
 	}
+	if !release.ProcessTasks.Begin() {
+		r.releaseInFlight(task.id)
+		return
+	}
 	if _, ok := r.pool.TrySubmit(func() {
+		defer release.ProcessTasks.Done()
 		r.runOne(task.id, task.name)
 	}); !ok {
+		release.ProcessTasks.Done()
 		// 池满：丢弃本次检测，但必须释放已占用的 inFlight 槽，否则该 monitor 会被永久卡住。
 		r.releaseInFlight(task.id)
 		slog.Warn("channel_monitor: worker pool full, skip submission",

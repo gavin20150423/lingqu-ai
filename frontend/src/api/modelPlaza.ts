@@ -44,9 +44,20 @@ export interface PlazaTimePricing {
   periods: PlazaTimePricingPeriod[]
 }
 
+/** 视频统一售价，已含销售规则，不再乘以分组倍率。 */
+export interface PlazaVideoTariff {
+  resolution: string
+  billing_unit: 'per_second' | 'per_request'
+  unit_price: number
+  reference_video_multiplier: number
+}
+
 export interface PlazaModel {
   name: string
   platform: string
+  /** 该分组所有可用账号均已同步窗口时，显示最小值。 */
+  context_window?: number
+  video_tariffs?: PlazaVideoTariff[]
   /** 实收口径的展示定价：档位可提供绝对单价或相对基础价倍率；均为标准时段价。 */
   pricing: UserSupportedModelPricing | null
   official_pricing: PlazaOfficialPricing | null

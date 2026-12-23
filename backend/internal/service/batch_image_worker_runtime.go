@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"github.com/Wei-Shaw/sub2api/internal/config"
+	"github.com/Wei-Shaw/sub2api/internal/release"
 )
 
 type BatchImageWorkerRuntime struct {
@@ -109,7 +110,10 @@ func (r *BatchImageWorkerRuntime) runBillingRecovery(ctx context.Context) {
 		if err := ctx.Err(); err != nil {
 			return
 		}
-		_, _ = r.billingRecovery.ReleaseStaleUnsubmittedOnce(ctx)
+		if release.ProcessTasks.Begin() {
+			_, _ = r.billingRecovery.ReleaseStaleUnsubmittedOnce(ctx)
+			release.ProcessTasks.Done()
+		}
 		sleepOrDone(ctx, interval)
 	}
 }

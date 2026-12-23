@@ -14,7 +14,7 @@ import (
 // 「平台一致 + 费率不超过上限 + 未删除」筛选，不看账号状态，于是
 // status <> 'active' 或 schedulable = false 的账号仍被自动绑进动态分组。
 // 正常调度会过滤它们所以平时不显形，但任何"只看分组归属"的旁路都会把禁用账号捞回来调度
-//（2026-10-06 由 804/kiro-95 事故定案）。
+// （2026-10-06 由 804/kiro-95 事故定案）。
 func TestMigration251DynamicRateGroupSkipsDisabledAccounts(t *testing.T) {
 	content, err := FS.ReadFile("251_dynamic_rate_group_skip_disabled_accounts.sql")
 	require.NoError(t, err)

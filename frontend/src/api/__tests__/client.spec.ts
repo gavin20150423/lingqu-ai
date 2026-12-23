@@ -91,6 +91,12 @@ describe('API Client', () => {
       expect(config.params).toHaveProperty('timezone')
     })
 
+    it('视频成片请求仅透传下载参数', async () => {
+      const adapter = vi.fn().mockResolvedValue({ status: 200, data: {}, headers: {}, config: {} })
+      await apiClient.get('/video/jobs/vidjob_example/content', { adapter, params: { download: 1 } })
+      expect(adapter.mock.calls[0][0].params).toEqual({ download: 1 })
+    })
+
     it('POST 请求不附加 timezone 参数', async () => {
       const adapter = vi.fn().mockResolvedValue({
         status: 200,

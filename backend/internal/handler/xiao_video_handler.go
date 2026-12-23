@@ -22,19 +22,8 @@ type XiaoVideoHandler struct {
 	openAI  *OpenAIGatewayHandler
 }
 
-const xiaoVideoEnabledContextKey = "xiao_video_enabled"
-
 func NewXiaoVideoHandler(svc *service.XiaoVideoService, openAI *OpenAIGatewayHandler) *XiaoVideoHandler {
 	return &XiaoVideoHandler{service: svc, openAI: openAI}
-}
-
-func (h *XiaoVideoHandler) EnabledFor(c *gin.Context) bool {
-	owner, ok := videoOwnerFromContext(c)
-	enabled := ok && h != nil && h.service != nil && h.service.ActiveForGroup(c.Request.Context(), owner.GroupID)
-	if enabled {
-		c.Set(xiaoVideoEnabledContextKey, true)
-	}
-	return enabled
 }
 
 func (h *XiaoVideoHandler) Models(c *gin.Context) {
@@ -60,7 +49,8 @@ func (h *XiaoVideoHandler) Upload(c *gin.Context) {
 		videoError(c, service.ErrVideoRequestInvalid)
 		return
 	}
-	media, err := h.service.Upload(c.Request.Context(), owner, c.Request.Body, contentType)
+	media, err := h.service.UploadForModel(c.Request.Context(), owner, c.Request.Body, contentType,
+		c.Query("model"), c.Query("bind_media_id"), c.GetHeader("Idempotency-Key"))
 	if err != nil {
 		videoError(c, err)
 		return
@@ -206,8 +196,7 @@ func (h *XiaoVideoHandler) requireEnabledOwner(c *gin.Context) (service.VideoOwn
 		videoError(c, service.ErrVideoExecutionDisabled)
 		return service.VideoOwner{}, false
 	}
-	enabled, _ := c.Get(xiaoVideoEnabledContextKey)
-	if enabled != true && !h.service.ActiveForGroup(c.Request.Context(), owner.GroupID) {
+	if !h.service.ActiveForGroup(c.Request.Context(), owner.GroupID) {
 		videoError(c, service.ErrVideoGenerationDisabled)
 		return service.VideoOwner{}, false
 	}
@@ -415,7 +404,7 @@ func safePublicVideoMessage(code string) string {
 	case "RATE_LIMIT_EXCEEDED":
 		return "video generation rate limit was exceeded"
 	case "INTERNAL_ERROR":
-		return "video generation failed because of an upstream internal error"
+		return "video generation failed due to a temporary service error"
 	default:
 		return ""
 	}
@@ -464,9 +453,12 @@ func videoError(c *gin.Context, err error) {
 		if status <= 0 {
 			status = http.StatusBadGateway
 		}
-		code, message := "VIDEO_UPSTREAM_ERROR", "video upstream request failed"
+		code, message := "VIDEO_UPSTREAM_ERROR", "video generation service is temporarily unavailable"
 		if safeCode, safeMessage, ok := safeVideoUpstreamError(upstream.Status, upstream.Body); ok {
 			code, message = safeCode, safeMessage
+		}
+		if videoInternalWording(message) {
+			message = "the video request could not be processed"
 		}
 		c.JSON(status, gin.H{"error": gin.H{"type": "invalid_request_error", "code": code, "message": message}})
 		return
@@ -483,7 +475,20 @@ func videoError(c *gin.Context, err error) {
 	if strings.TrimSpace(message) == "" {
 		message = "internal error"
 	}
+	if videoInternalWording(message) {
+		message = "video generation service is temporarily unavailable"
+	}
 	c.JSON(status, gin.H{"error": gin.H{"type": "invalid_request_error", "code": code, "message": message}})
+}
+
+func videoInternalWording(message string) bool {
+	m := strings.ToLower(message)
+	for _, term := range []string{"上游", "渠道", "供应商", "upstream", "provider", "channel", "vendor"} {
+		if strings.Contains(m, term) {
+			return true
+		}
+	}
+	return false
 }
 
 func validVideoJSONContentType(value string) bool {
@@ -511,7 +516,7 @@ func safeVideoUpstreamError(status int, body []byte) (string, string, bool) {
 	// the actionable cause instead of reducing a definitive 403 to a generic
 	// upstream failure message.
 	if status == http.StatusForbidden {
-		return "VIDEO_UPSTREAM_FORBIDDEN", "video upstream denied this model or API key permission", true
+		return "VIDEO_UPSTREAM_FORBIDDEN", "this model is unavailable for the selected API key", true
 	}
 	var envelope struct {
 		Error struct {
@@ -542,7 +547,7 @@ func safeVideoUpstreamError(status int, body []byte) (string, string, bool) {
 		"VIDEO_PROMPT_ASPECT_RATIO_CONFLICT":     {http.StatusUnprocessableEntity, "prompt aspect ratio conflicts with the selected option"},
 		"VIDEO_PROMPT_DURATION_CONFLICT":         {http.StatusUnprocessableEntity, "prompt duration conflicts with the selected option"},
 		"VIDEO_OPTION_UNSUPPORTED":               {http.StatusUnprocessableEntity, "video option is not supported by this model"},
-		"VIDEO_UPSTREAM_FORBIDDEN":               {http.StatusForbidden, "video upstream denied this model or API key permission"},
+		"VIDEO_UPSTREAM_FORBIDDEN":               {http.StatusForbidden, "this model is unavailable for the selected API key"},
 		"VIDEO_CAPACITY_EXHAUSTED":               {http.StatusTooManyRequests, "video capacity is temporarily exhausted"},
 	}
 	code := strings.TrimSpace(envelope.Error.Code)
@@ -572,7 +577,7 @@ func safeUpstreamFallback(status int, code, nestedMessage, topMessage string) (s
 		return "", "", false
 	}
 	if message == "" {
-		message = "video upstream rejected the request"
+		message = "the video request could not be processed"
 	}
 	if code == "" {
 		code = "VIDEO_UPSTREAM_ERROR"

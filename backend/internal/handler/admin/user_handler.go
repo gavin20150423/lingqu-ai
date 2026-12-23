@@ -23,7 +23,10 @@ import (
 // UserWithConcurrency wraps AdminUser with current concurrency info
 type UserWithConcurrency struct {
 	dto.AdminUser
-	CurrentConcurrency int `json:"current_concurrency"`
+	CurrentConcurrency int                          `json:"current_concurrency"`
+	MediaTier          string                       `json:"media_tier"`
+	LifetimeSpend      float64                      `json:"lifetime_spend"`
+	ExclusiveGroups    []service.UserExclusiveGroup `json:"exclusive_groups"`
 }
 
 // UserHandler handles admin user management
@@ -123,6 +126,8 @@ type BindUserAuthIdentityChannelRequest struct {
 //   - attr[{id}]: filter by custom attribute value, e.g. attr[1]=company
 //   - group_name: fuzzy filter by allowed group name
 //   - api_key_group_id: filter by the exact group bound to the user's API keys
+//   - media_tier: normal, vip or svip
+//   - exclusive_group: any, none or an exclusive group ID
 func (h *UserHandler) List(c *gin.Context) {
 	page, pageSize := response.ParsePagination(c)
 
@@ -152,9 +157,38 @@ func (h *UserHandler) List(c *gin.Context) {
 		filters.IncludeSubscriptions = &includeSubscriptions
 	}
 	principal := adminaccess.RestrictedFromContext(c.Request.Context())
+	tier := strings.TrimSpace(c.Query("media_tier"))
+	group := strings.TrimSpace(c.Query("exclusive_group"))
 	if principal != nil {
+		// Prevent inferring the restricted data through filtered counts.
+		if tier != "" || group != "" {
+			response.Forbidden(c, "此密钥无权筛选用户等级或专属分组")
+			return
+		}
 		includeSubscriptions := false
 		filters.IncludeSubscriptions = &includeSubscriptions
+	} else {
+		filters.IncludeAdminDetails = true
+		switch tier {
+		case "", "normal", "vip", "svip":
+			filters.MediaTier = tier
+		default:
+			response.BadRequest(c, "media_tier 必须为 normal、vip 或 svip")
+			return
+		}
+		switch group {
+		case "":
+		case "any", "none":
+			hasGroup := group == "any"
+			filters.HasExclusiveGroup = &hasGroup
+		default:
+			id, err := strconv.ParseInt(group, 10, 64)
+			if err != nil || id <= 0 {
+				response.BadRequest(c, "exclusive_group 必须为 any、none 或正整数分组 ID")
+				return
+			}
+			filters.ExclusiveGroupID = id
+		}
 	}
 
 	users, total, err := h.adminService.ListUsers(c.Request.Context(), page, pageSize, filters, sortBy, sortOrder)
@@ -189,7 +223,13 @@ func (h *UserHandler) List(c *gin.Context) {
 	out := make([]UserWithConcurrency, len(users))
 	for i := range users {
 		out[i] = UserWithConcurrency{
-			AdminUser: *dto.UserFromServiceAdmin(&users[i]),
+			AdminUser:       *dto.UserFromServiceAdmin(&users[i]),
+			MediaTier:       users[i].MediaTier,
+			LifetimeSpend:   users[i].LifetimeSpend,
+			ExclusiveGroups: users[i].ExclusiveGroups,
+		}
+		if out[i].ExclusiveGroups == nil {
+			out[i].ExclusiveGroups = []service.UserExclusiveGroup{}
 		}
 		if info := loadInfo[users[i].ID]; info != nil {
 			out[i].CurrentConcurrency = info.CurrentConcurrency

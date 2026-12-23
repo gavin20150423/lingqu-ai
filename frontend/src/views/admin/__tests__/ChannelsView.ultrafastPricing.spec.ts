@@ -2,7 +2,7 @@ import { defineComponent } from 'vue'
 import { flushPromises, mount } from '@vue/test-utils'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import type { Channel, CreateChannelRequest, UpdateChannelRequest } from '@/api/admin/channels'
-import ChannelsView from '@/views/admin/ChannelsView.vue'
+import ChannelRules from '@/components/admin/channel/ChannelRules.vue'
 import PricingEntryCard from '@/components/admin/channel/PricingEntryCard.vue'
 
 const { list, create, update, getGroups, showError } = vi.hoisted(() => ({
@@ -25,28 +25,21 @@ vi.mock('vue-i18n', async () => ({
   useI18n: () => ({ t: (key: string) => key })
 }))
 
-function mountView() {
-  return mount(ChannelsView, {
+function mountView(channel: Channel) {
+  return mount(ChannelRules, {
+    props: { channel, groups: [], platform: 'openai' },
     global: {
       stubs: {
-        AppLayout: defineComponent({ template: '<main><slot /></main>' }),
-        TablePageLayout: defineComponent({
-          template: '<section><slot name="filters" /><slot name="table" /><slot name="pagination" /></section>'
-        }),
-        BaseDialog: defineComponent({
-          props: ['show'], template: '<section v-if="show"><slot /><slot name="footer" /></section>'
-        }),
-        DataTable: defineComponent({
-          props: ['data'],
-          template: '<div v-for="row in data" :key="row.id"><slot name="cell-actions" :row="row" /></div>'
-        }),
-        Pagination: true, ConfirmDialog: true, EmptyState: true,
-        Select: true, Icon: true, PlatformIcon: true
+        Icon: true, Toggle: true,
+        ConfirmDialog: defineComponent({
+          props: ['show'],
+          emits: ['confirm'],
+          template: '<button v-if="show" @click="$emit(\'confirm\')">confirm</button>'
+        })
       }
     }
   })
 }
-
 type View = ReturnType<typeof mountView>
 
 async function clickButton(wrapper: View, text: string) {
@@ -72,7 +65,7 @@ function makeChannel(): Channel {
   }
 }
 
-describe('ChannelsView Ultra Fast pricing', () => {
+describe('Price Center Ultra Fast pricing', () => {
   let stored: Channel[]
 
   beforeEach(() => {
@@ -92,15 +85,8 @@ describe('ChannelsView Ultra Fast pricing', () => {
   })
 
   async function createPricingForm() {
-    const wrapper = mountView()
-    await flushPromises()
-    await clickButton(wrapper, 'admin.channels.createChannel')
-    await wrapper.get('input[required]').setValue('Ultra Fast channel')
-    await wrapper.findAll('label').find(label => label.text() === 'admin.groups.platforms.openai')!
-      .get('input[type="checkbox"]').setValue(true)
-    await clickButton(wrapper, 'admin.groups.platforms.openai')
-    await wrapper.findAll('label').find(label => label.text().includes('OpenAI group'))!
-      .get('input[type="checkbox"]').setValue(true)
+    stored = [makeChannel()]
+    const wrapper = mountView(stored[0])
     await wrapper.findAll('button').filter(button => button.text() === '+ common.add').at(-1)!.trigger('click')
     await flushPromises()
     const modelInput = wrapper.get('input[placeholder="admin.channels.form.modelsPlaceholder"]')
@@ -116,27 +102,30 @@ describe('ChannelsView Ultra Fast pricing', () => {
     await flushPromises()
   }
 
-  it('persists, reopens, updates and clears the multiplier through the real pricing card', async () => {
-    const wrapper = await createPricingForm()
-    await setMultiplier(wrapper, '3')
-    await wrapper.get('#channel-form').trigger('submit')
+  async function confirm(wrapper: View) {
+    await wrapper.get('#price-rules-form').trigger('submit')
     await flushPromises()
-    expect(showError).not.toHaveBeenCalled()
-    expect(create).toHaveBeenCalledOnce()
-    expect(create.mock.calls[0][0].model_pricing[0].ultrafast_multiplier).toBe(3)
+    await clickButton(wrapper, 'confirm')
+  }
 
+  it('persists, reopens, updates and clears the multiplier through the real pricing card', async () => {
+    let wrapper = await createPricingForm()
+    await setMultiplier(wrapper, '3')
+    await confirm(wrapper)
+    expect(showError).not.toHaveBeenCalled()
+    expect(update).toHaveBeenCalledOnce()
+    expect(update.mock.calls[0][1].model_pricing[0].ultrafast_multiplier).toBe(3)
     for (const [previous, next] of [['3', '1.25'], ['1.25', '']]) {
-      await clickButton(wrapper, 'common.edit')
-      await clickButton(wrapper, 'admin.groups.platforms.openai')
+      wrapper.unmount()
+      wrapper = mountView(stored[0])
       expect(multiplierInput(wrapper).value).toBe(previous)
       await setMultiplier(wrapper, next)
-      await wrapper.get('#channel-form').trigger('submit')
-      await flushPromises()
+      await confirm(wrapper)
       expect(showError).not.toHaveBeenCalled()
       expect(update.mock.lastCall![1].model_pricing[0].ultrafast_multiplier).toBe(next ? Number(next) : null)
     }
-    await clickButton(wrapper, 'common.edit')
-    await clickButton(wrapper, 'admin.groups.platforms.openai')
+    wrapper.unmount()
+    wrapper = mountView(stored[0])
     expect(multiplierInput(wrapper).value).toBe('')
     wrapper.unmount()
   })
@@ -144,10 +133,10 @@ describe('ChannelsView Ultra Fast pricing', () => {
   it.each(['0', '-1'])('rejects a non-positive multiplier %s before sending a request', async value => {
     const wrapper = await createPricingForm()
     await setMultiplier(wrapper, value)
-    await wrapper.get('#channel-form').trigger('submit')
+    await wrapper.get('#price-rules-form').trigger('submit')
     await flushPromises()
     expect(showError).toHaveBeenCalledWith(expect.stringContaining('admin.channels.form.multiplierPositive'))
-    expect(create).not.toHaveBeenCalled()
+    expect(update).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

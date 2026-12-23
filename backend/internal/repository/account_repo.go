@@ -2583,6 +2583,39 @@ func (r *accountRepository) ListSchedulableByGroupID(ctx context.Context, groupI
 	})
 }
 
+// ListCatalogAccountsByGroupIDs mirrors the scheduling predicates above. Fetch
+// only the fields used by local model discovery, without loading proxies or
+// unrelated group memberships for each authorized group.
+func (r *accountRepository) ListCatalogAccountsByGroupIDs(ctx context.Context, groupIDs []int64) (map[int64][]service.Account, error) {
+	out := make(map[int64][]service.Account)
+	if len(groupIDs) == 0 {
+		return out, nil
+	}
+	now := time.Now()
+	rows, err := r.client.AccountGroup.Query().Where(
+		dbaccountgroup.GroupIDIn(groupIDs...),
+		dbaccountgroup.HasAccountWith(
+			dbaccount.DeletedAtIsNil(), dbaccount.StatusEQ(service.StatusActive), dbaccount.SchedulableEQ(true),
+			tempUnschedulablePredicate(), notExpiredPredicate(now),
+			dbaccount.Or(dbaccount.OverloadUntilIsNil(), dbaccount.OverloadUntilLTE(now)),
+			dbaccount.Or(dbaccount.RateLimitResetAtIsNil(), dbaccount.RateLimitResetAtLTE(now)),
+		),
+	).WithAccount(func(q *dbent.AccountQuery) {
+		q.Select(dbaccount.FieldID, dbaccount.FieldPlatform, dbaccount.FieldType, dbaccount.FieldCredentials, dbaccount.FieldExtra)
+	}).All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	for _, row := range rows {
+		if a := row.Edges.Account; a != nil {
+			out[row.GroupID] = append(out[row.GroupID], service.Account{
+				ID: a.ID, Platform: a.Platform, Type: a.Type, Credentials: a.Credentials, Extra: a.Extra,
+			})
+		}
+	}
+	return out, nil
+}
+
 func (r *accountRepository) ListSchedulableCapacityByGroupIDs(ctx context.Context, groupIDs []int64) ([]service.GroupAccountCapacityRow, error) {
 	groupIDs = uniquePositiveInt64s(groupIDs)
 	if len(groupIDs) == 0 {

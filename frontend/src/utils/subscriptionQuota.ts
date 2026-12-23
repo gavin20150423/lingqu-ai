@@ -1,5 +1,24 @@
 import type { UserSubscription } from '@/types'
 
+export function subscriptionWindows(item: UserSubscription) {
+  const windows = [
+    { key: 'daily', label: '今日', title: '每日额度' },
+    { key: 'weekly', label: '本周', title: '每周额度' },
+    { key: 'monthly', label: '本月', title: '每月额度' }
+  ] as const
+  return windows.map(window => {
+    const field = `${window.key}_limit_usd` as const
+    // A plan with an unset limit is unlimited. Only legacy subscriptions inherit group limits.
+    const limit = Number(item[field] ?? (item.plan_id == null ? item.group?.[field] : 0))
+    const used = Number(item[`${window.key}_usage_usd`] || 0)
+    return { ...window, used, limit, percentage: limit > 0 ? Math.max(0, used / limit * 100) : 0 }
+  })
+}
+
+export function subscriptionQuotas(item: UserSubscription) {
+  return subscriptionWindows(item).filter(window => window.limit > 0)
+}
+
 const ONE_DAY_MS = 24 * 60 * 60 * 1000
 
 export type ExpirationDateRelation = 'expired' | 'today' | 'tomorrow' | 'later'

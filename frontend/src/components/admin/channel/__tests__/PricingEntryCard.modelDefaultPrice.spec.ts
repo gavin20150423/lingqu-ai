@@ -67,6 +67,30 @@ describe('PricingEntryCard default price auto-fill', () => {
     })
   })
 
+  it('discards a delayed default price if a template has filled in the model', async () => {
+    let finish!: (result: Awaited<ReturnType<typeof getModelDefaultPricing>>) => void
+    getModelDefaultPricing.mockReturnValueOnce(new Promise(resolve => { finish = resolve }))
+    const wrapper = addModels(createEntry(), ['deepseek-flash'])
+    await wrapper.setProps({ entry: { ...createEntry(['deepseek-flash']), input_price: 0.15 } })
+    finish({ found: true, input_price: 3e-6, output_price: 15e-6 })
+    await flushPromises()
+    expect(emittedEntries(wrapper)).toHaveLength(1)
+  })
+
+  it('applies only the peak schedule to eligible, flat-priced channel entries', async () => {
+    const entry = { ...createEntry(['deepseek-v4-pro']), input_price: 0.8 }
+    const wrapper = shallowMount(PricingEntryCard, { props: { entry, enableTimePricing: true } })
+    const button = '[data-testid="apply-deepseek-hours"]'
+    await wrapper.get(button).trigger('click')
+    const updated = emittedEntries(wrapper)[0]!
+    expect(updated.input_price).toBe(0.8)
+    expect(updated.time_pricing.periods).toHaveLength(2)
+    await wrapper.setProps({ entry: updated })
+    expect(wrapper.find(button).exists()).toBe(false)
+    await wrapper.setProps({ entry, enableTimePricing: false })
+    expect(wrapper.find(button).exists()).toBe(false)
+  })
+
   it('does not overwrite prices when appending a model to an entry that already has one', async () => {
     const entry = createEntry(['claude-opus-4-7'])
     const wrapper = addModels(entry, ['claude-opus-4-7', 'claude-opus-4-8'])

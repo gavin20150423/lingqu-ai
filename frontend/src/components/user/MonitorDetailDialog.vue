@@ -5,48 +5,53 @@
     width="wide"
     @close="$emit('close')"
   >
+    <section v-if="show && timeline?.length" class="history">
+      <div class="legend">
+        <span>{{ english ? 'Model response' : '模型响应' }}</span>
+        <span>{{ english ? 'Network latency' : '网络延迟' }}</span>
+      </div>
+      <MonitorTimeline :buckets="timeline" :countdown-seconds="0" />
+    </section>
     <div v-if="loading" class="py-8 text-center text-sm text-gray-500">
       {{ t('common.loading') }}
     </div>
     <div v-else-if="!detail" class="py-8 text-center text-sm text-gray-500">
       {{ t('channelStatus.detailLoadError') }}
     </div>
-    <div v-else class="overflow-x-auto">
-      <table class="w-full text-left text-sm">
-        <thead class="border-b border-gray-200 dark:border-dark-700">
-          <tr class="text-xs uppercase tracking-wider text-gray-500 dark:text-gray-400">
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.model') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.latestStatus') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.latestLatency') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.availability7d') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.availability15d') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.availability30d') }}</th>
-            <th class="py-2 pr-3">{{ t('channelStatus.detailColumns.avgLatency7d') }}</th>
-          </tr>
-        </thead>
-        <tbody>
-          <tr
-            v-for="m in detail.models"
-            :key="m.model"
-            class="border-b border-gray-100 dark:border-dark-800"
-          >
-            <td class="py-2 pr-3 font-medium text-gray-900 dark:text-gray-100">{{ formatMonitorModel(m.model) }}</td>
-            <td class="py-2 pr-3">
-              <span
-                class="inline-flex items-center rounded-full px-2 py-0.5 text-[11px]"
-                :class="statusBadgeClass(m.latest_status)"
-              >
-                {{ statusLabel(m.latest_status) }}
-              </span>
-            </td>
-            <td class="py-2 pr-3 text-gray-700 dark:text-gray-300">{{ formatLatency(m.latest_latency_ms) }}</td>
-            <td class="py-2 pr-3 text-gray-700 dark:text-gray-300">{{ formatPercent(m.availability_7d) }}</td>
-            <td class="py-2 pr-3 text-gray-700 dark:text-gray-300">{{ formatPercent(m.availability_15d) }}</td>
-            <td class="py-2 pr-3 text-gray-700 dark:text-gray-300">{{ formatPercent(m.availability_30d) }}</td>
-            <td class="py-2 pr-3 text-gray-700 dark:text-gray-300">{{ formatLatency(m.avg_latency_7d_ms) }}</td>
-          </tr>
-        </tbody>
-      </table>
+    <div v-else-if="!detail.models?.length" class="py-8 text-center text-sm text-gray-400">
+      {{ t('channelStatus.empty.title') }}
+    </div>
+    <div v-else class="model-details">
+      <section v-for="m in detail.models" :key="m.model">
+        <header>
+          <strong>{{ formatMonitorModel(m.model) }}</strong>
+          <span :data-state="probeState(m.latest_status)">
+            {{ english ? statusLabel(m.latest_status) : probeLabels[probeState(m.latest_status)] }}
+          </span>
+        </header>
+        <dl>
+          <div>
+            <dt>{{ english ? 'Latest response' : '最新响应时间' }}</dt>
+            <dd>{{ displayLatency(m.latest_latency_ms) }}</dd>
+          </div>
+          <div>
+            <dt>{{ english ? '7-day average' : '7 天平均响应' }}</dt>
+            <dd>{{ displayLatency(m.avg_latency_7d_ms) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('channelStatus.detailColumns.availability7d') }}</dt>
+            <dd>{{ formatPercent(m.availability_7d) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('channelStatus.detailColumns.availability15d') }}</dt>
+            <dd>{{ formatPercent(m.availability_15d) }}</dd>
+          </div>
+          <div>
+            <dt>{{ t('channelStatus.detailColumns.availability30d') }}</dt>
+            <dd>{{ formatPercent(m.availability_30d) }}</dd>
+          </div>
+        </dl>
+      </section>
     </div>
 
     <template #footer>
@@ -60,14 +65,17 @@
 </template>
 
 <script setup lang="ts">
-import { ref, watch } from 'vue'
+import { computed, ref, watch } from 'vue'
 import { useI18n } from 'vue-i18n'
 import { useAppStore } from '@/stores/app'
 import { extractApiErrorMessage } from '@/utils/apiError'
 import {
   status as fetchChannelMonitorDetail,
   type UserMonitorDetail,
+  type MonitorTimelinePoint,
 } from '@/api/channelMonitor'
+import MonitorTimeline from './monitor/MonitorTimeline.vue'
+import { probeLabels, probeLatency, probeState } from './monitor/probeStatus'
 import BaseDialog from '@/components/common/BaseDialog.vue'
 import { useChannelMonitorFormat } from '@/composables/useChannelMonitorFormat'
 
@@ -75,6 +83,7 @@ const props = defineProps<{
   show: boolean
   monitorId: number | null
   title: string
+  timeline?: MonitorTimelinePoint[]
   detailOverride?: UserMonitorDetail | null
 }>()
 
@@ -82,9 +91,16 @@ defineEmits<{
   (e: 'close'): void
 }>()
 
-const { t } = useI18n()
+const { t, locale } = useI18n()
+const english = computed(() => locale?.value?.startsWith('en'))
 const appStore = useAppStore()
-const { statusLabel, statusBadgeClass, formatLatency, formatPercent, formatMonitorModel } = useChannelMonitorFormat()
+const { statusLabel, formatPercent, formatMonitorModel } = useChannelMonitorFormat()
+
+function displayLatency(ms: number | null) {
+  const { value, unit } = probeLatency(ms)
+  if (!unit) return value
+  return value + ' ' + (english.value ? (unit === '秒' ? 's' : 'ms') : unit)
+}
 
 const detail = ref<UserMonitorDetail | null>(null)
 const loading = ref(false)
@@ -123,3 +139,20 @@ watch(
   { immediate: true },
 )
 </script>
+
+<style scoped>
+.history { container:channel / inline-size; margin-bottom:20px }
+.legend { display:flex; gap:18px; color:#a3b0c6; font-size:12px; margin:0 0 8px }
+.legend span::before { content:''; display:inline-block; width:13px; height:2px; background:#7bb2ff; margin:0 6px 3px 0 }
+.legend span + span::before { background:#b097ff }
+.model-details section + section { margin-top: 16px; padding-top: 16px; border-top: 1px solid #283143; }
+header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 8px; align-items: center; }
+header strong { font-size: 15px; font-weight: 600; overflow-wrap: anywhere; color: #e7efff; }
+header span { border-radius: 7px; padding: 4px 9px; color: #b8c5da; background: #202b3b; font-size: 12px; }
+[data-state="healthy"] { color: #5de0c3; background: #123333; }
+[data-state="warning"] { color: #ffca79; background: #382d22; }
+[data-state="critical"] { color: #ff889e; background: #39212e; }
+dl { margin-top: 12px; display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100px, 100%), 1fr)); gap: 12px; }
+dt { font-size: 12px; color: #a9b7cf; }
+dd { font-size: 15px; color: #ecf1fb; font-variant-numeric: tabular-nums; }
+</style>

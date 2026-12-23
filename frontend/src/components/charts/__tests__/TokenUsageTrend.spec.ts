@@ -26,6 +26,26 @@ vi.mock('vue-chartjs', () => ({
 }))
 
 describe('TokenUsageTrend', () => {
+  it('localizes the compact chart and keeps complete dates for tooltips', () => {
+    const timestamp = '2026-05-08 16:00'
+    const wrapper = mount(TokenUsageTrend, {
+      props: {
+        compact: true,
+        trendData: [{
+          date: timestamp, requests: 1, input_tokens: 10, output_tokens: 2, cache_creation_tokens: 0,
+          cache_read_tokens: 0, total_tokens: 12, cost: 0.4, actual_cost: 0.3,
+        }],
+      },
+    })
+    const chart = wrapper.findComponent('.chart-data')
+    const data = chart.props('data')
+    const options = chart.props('options')
+    expect(data.datasets[0].label).toBe('admin.dashboard.input')
+    expect(data.labels[0]).toBe(timestamp)
+    expect(options.scales.x.ticks.callback.call({ getLabelForValue: () => timestamp }, 0)).toBe('05/08 16:00')
+    expect(options.plugins.tooltip.callbacks.footer([{ dataIndex: 0 }])).toContain('$0.300')
+  })
+
   it('calculates cache hit rate against all prompt tokens', () => {
     const wrapper = mount(TokenUsageTrend, {
       props: {

@@ -310,7 +310,7 @@
     },
     {
       "id": "xiaoapi",
-      "display_name": "XiaoAPI",
+      "display_name": "Video",
       "gateway": "xiao",
       "cn_provider": false
     }

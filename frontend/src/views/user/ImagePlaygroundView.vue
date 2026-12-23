@@ -123,7 +123,7 @@ function buildBridgePayload(key: ApiKey) {
     model: 'gpt-image-2',
     apiMode: 'images',
     userEmail: authStore.user?.email || '',
-    userTheme: window.localStorage.getItem('user-workspace-theme') || 'cartoon',
+    userTheme: 'business',
     launchedAt: Date.now(),
   }
 }

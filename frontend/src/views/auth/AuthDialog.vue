@@ -1,5 +1,5 @@
 <template>
-  <div ref="overlay" class="signin-overlay dark" @click.self="dismiss">
+  <div ref="overlay" class="signin-overlay" @click.self="dismiss">
     <section ref="panel" class="signin-panel" aria-modal="true" role="dialog" aria-labelledby="signin-heading"
              tabindex="-1" :inert="blocked">
       <button v-if="!locked" :disabled="busy" type="button" class="signin-close" :aria-label="t('common.close')" @click="dismiss">

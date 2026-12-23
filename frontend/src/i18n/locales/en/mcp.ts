@@ -6,6 +6,7 @@ export default {
   endpoint: 'Server URL',
   copyEndpoint: 'Copy URL',
   connectionLoading: 'Loading server URL…',
+  disabled: 'MCP connections are currently disabled. You can still manage existing authorizations below.',
   connectionLoadFailed: 'Unable to load the MCP server URL. Please try again.',
   connectStep1: 'Add a remote MCP server in your AI client and enter this server URL.',
   connectStep2: 'Choose Connect or Sign in. Your client opens this platform in your browser.',

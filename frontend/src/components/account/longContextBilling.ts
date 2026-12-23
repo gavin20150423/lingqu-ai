@@ -2,7 +2,7 @@ import type { AdminGroup } from '@/types'
 
 export function allSelectedGroupsEnableLongContextPricing(
   groupIds: number[],
-  groups: AdminGroup[]
+  groups: Pick<AdminGroup, 'id' | 'long_context_pricing_enabled'>[]
 ): boolean {
   if (groupIds.length === 0) return false
   const selectedGroups = groups.filter(group => groupIds.includes(group.id))

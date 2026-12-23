@@ -63,7 +63,9 @@ func TestUsageRecordWorkerPool_OverflowDrop(t *testing.T) {
 	}))
 	require.Equal(t, UsageRecordSubmitModeDropped, pool.Submit(func(ctx context.Context) {}))
 
+	pending := pool.Pending()
 	close(block)
+	require.EqualValues(t, 2, pending, "running and queued tasks count, dropped work does not")
 	select {
 	case <-secondDone:
 	case <-time.After(time.Second):
@@ -71,7 +73,7 @@ func TestUsageRecordWorkerPool_OverflowDrop(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return pool.Stats().DroppedQueueFull >= 1
+		return pool.Stats().DroppedQueueFull >= 1 && pool.Pending() == 0
 	}, time.Second, 10*time.Millisecond)
 }
 
@@ -89,6 +91,7 @@ func TestUsageRecordWorkerPool_OverflowSync(t *testing.T) {
 	started := make(chan struct{})
 	secondDone := make(chan struct{})
 	var syncExecuted atomic.Bool
+	var pending atomic.Int64
 
 	require.Equal(t, UsageRecordSubmitModeEnqueued, pool.Submit(func(ctx context.Context) {
 		close(started)
@@ -101,12 +104,14 @@ func TestUsageRecordWorkerPool_OverflowSync(t *testing.T) {
 	}))
 
 	mode := pool.Submit(func(ctx context.Context) {
+		pending.Store(pool.Pending())
 		syncExecuted.Store(true)
 	})
 	require.Equal(t, UsageRecordSubmitModeSync, mode)
 	require.True(t, syncExecuted.Load())
 
 	close(block)
+	require.EqualValues(t, 3, pending.Load(), "synchronous fallback stays visible until it completes")
 	select {
 	case <-secondDone:
 	case <-time.After(time.Second):
@@ -114,7 +119,7 @@ func TestUsageRecordWorkerPool_OverflowSync(t *testing.T) {
 	}
 
 	require.Eventually(t, func() bool {
-		return pool.Stats().SyncFallbackTasks >= 1
+		return pool.Stats().SyncFallbackTasks >= 1 && pool.Pending() == 0
 	}, time.Second, 10*time.Millisecond)
 }
 

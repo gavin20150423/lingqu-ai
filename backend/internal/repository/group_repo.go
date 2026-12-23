@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"sort"
 	"strings"
+	"time"
 
 	dbent "github.com/Wei-Shaw/sub2api/ent"
 	"github.com/Wei-Shaw/sub2api/ent/group"
@@ -286,6 +287,19 @@ func (r *groupRepository) GetByIDLite(ctx context.Context, id int64) (*service.G
 }
 
 func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) error {
+	// Older clients omit expected_updated_at. The service still read a version
+	// before merging their edits. Never overwrite a price saved after that read.
+	if !groupIn.UpdatedAt.IsZero() {
+		return r.UpdateIfUnchanged(ctx, groupIn, groupIn.UpdatedAt)
+	}
+	return r.update(ctx, groupIn, nil)
+}
+
+func (r *groupRepository) UpdateIfUnchanged(ctx context.Context, groupIn *service.Group, expected time.Time) error {
+	return r.update(ctx, groupIn, &expected)
+}
+
+func (r *groupRepository) update(ctx context.Context, groupIn *service.Group, expected *time.Time) error {
 	modelPricing, err := json.Marshal(groupIn.ModelPricing)
 	if err != nil {
 		return fmt.Errorf("marshal group model pricing: %w", err)
@@ -453,8 +467,15 @@ func (r *groupRepository) Update(ctx context.Context, groupIn *service.Group) er
 	}
 	builder = builder.SetI18n(i18n)
 
+	// 将版本条件放入同一条 UPDATE，防止分组全量回写覆盖读取后的并发修改。
+	if expected != nil {
+		builder.Where(group.UpdatedAtEQ(*expected))
+	}
 	updated, err := builder.Save(ctx)
 	if err != nil {
+		if expected != nil && dbent.IsNotFound(err) {
+			return service.ErrGroupVersionConflict
+		}
 		return translatePersistenceError(err, service.ErrGroupNotFound, service.ErrGroupExists)
 	}
 	groupIn.UpdatedAt = updated.UpdatedAt

@@ -132,11 +132,11 @@ const calculateDropdownPosition = () => {
 
   nextTick(() => {
     if (!dropdownRef.value || !triggerRect.value) return
-    const dropdownHeight = dropdownRef.value.offsetHeight || 320
+    const dropdownHeight = dropdownRef.value.scrollHeight || 320
     const spaceBelow = window.innerHeight - triggerRect.value.bottom
     const spaceAbove = triggerRect.value.top
 
-    if (spaceBelow < dropdownHeight && spaceAbove > dropdownHeight) {
+    if (spaceBelow < dropdownHeight + dropdownViewportPadding + 4 && spaceAbove > spaceBelow) {
       dropdownPosition.value = 'top'
     } else {
       dropdownPosition.value = 'bottom'
@@ -149,19 +149,21 @@ const dropdownStyle = computed<Record<string, string>>(() => {
 
   const rect = triggerRect.value
   const viewportRight = Math.max(dropdownViewportPadding, window.innerWidth - dropdownViewportPadding)
-  const left = Math.min(
-    Math.max(dropdownViewportPadding, rect.left),
-    viewportRight
+  // Shift the panel left near the viewport edge before shrinking the date inputs.
+  const minWidth = Math.min(
+    Math.max(dropdownMinimumWidth, rect.width),
+    viewportRight - dropdownViewportPadding
   )
+  const left = Math.max(dropdownViewportPadding, Math.min(rect.left, viewportRight - minWidth))
   const availableWidth = Math.max(0, viewportRight - left)
-  const preferredMinWidth = Math.max(dropdownMinimumWidth, rect.width)
-  const minWidth = Math.min(preferredMinWidth, availableWidth)
 
+  const space = dropdownPosition.value === 'top' ? rect.top : window.innerHeight - rect.bottom
   const style: Record<string, string> = {
     position: 'fixed',
     left: `${left}px`,
     minWidth: `${minWidth}px`,
     maxWidth: `${availableWidth}px`,
+    maxHeight: `${Math.max(0, space - dropdownViewportPadding - 4)}px`,
     zIndex: dropdownPortalZIndex
   }
 
@@ -437,7 +439,7 @@ onUnmounted(() => {
 .date-picker-dropdown {
   @apply bg-white dark:bg-dark-800;
   @apply rounded-xl;
-  @apply overflow-hidden;
+  @apply overflow-x-hidden overflow-y-auto;
   /* 与 AppLayout 对浮层的 :deep 覆写保持一致的观感
      （portal 元素不在 AppLayout 子树内，取不到那条覆写） */
   border: 1px solid rgb(226 232 240);
@@ -474,7 +476,12 @@ onUnmounted(() => {
 }
 
 .date-picker-field {
-  @apply flex-1;
+  @apply min-w-0 flex-1;
+}
+
+@media (max-width: 355px) {
+  .date-picker-custom { flex-direction: column; align-items: stretch; }
+  .date-picker-custom .date-picker-separator { display: none; }
 }
 
 .date-picker-label {
