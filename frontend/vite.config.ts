@@ -113,6 +113,8 @@ export default defineConfig(({ mode }) => {
   build: {
     outDir: '../backend/internal/web/dist',
     emptyOutDir: true,
+    // Keep the runtime logo and <link rel="icon"> on one content-hashed URL.
+    assetsInlineLimit: (file) => /[/\\]src[/\\]components[/\\]home[/\\]mark\.svg$/.test(file) ? false : undefined,
     rollupOptions: {
       output: {
         /**

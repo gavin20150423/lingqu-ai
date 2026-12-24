@@ -28,6 +28,14 @@ body[data-user-theme=studio] .studio-main[data-page="/monitor"] .monitor-hero:ha
 .studio-legacy { min-width:0; overflow-wrap:anywhere }
 .studio-legacy :where(h1,h2,h3) { text-wrap:balance }
 .studio-legacy .table-page-layout { gap:16px }
+/* The studio header can include an announcement. Keep the table reachable even
+   when a short viewport or wrapped filters leave no room for its flex row. */
+.studio-legacy .table-page-layout:not(.mobile-mode) {
+  height:calc(var(--studio-content-height) - clamp(18px,1.6vw,26px) - 38px);
+  min-height:480px;
+}
+.studio-legacy .table-page-layout:not(.mobile-mode) .layout-section-scrollable { min-height:180px }
+.studio-legacy .table-page-layout.mobile-mode { height:auto }
 .studio-legacy .layout-section-fixed:has(.key-actions) { order:0 }
 .studio-legacy .layout-section-fixed:has(.key-actions) + .layout-section-fixed { padding:14px; border-radius:14px; background:var(--panel); border:1px solid var(--edge) }
 .key-totals { margin-right:auto; display:flex; align-items:center; gap:7px; font-size:13px; color:var(--soft,inherit) }

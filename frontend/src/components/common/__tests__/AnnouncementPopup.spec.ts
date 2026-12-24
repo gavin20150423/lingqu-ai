@@ -5,6 +5,7 @@ import { readFileSync } from 'node:fs'
 import { resolve } from 'node:path'
 
 import AnnouncementPopup from '../AnnouncementPopup.vue'
+import BaseDialog from '../BaseDialog.vue'
 import { useAnnouncementStore } from '@/stores/announcements'
 
 const announcementMarkdownStyles = readFileSync(
@@ -108,6 +109,39 @@ describe('AnnouncementPopup', () => {
     await wrapper.setProps({ announcement: null })
     expect(document.body.style.overflow).toBe('')
     wrapper.unmount()
+  })
+
+  it('restores workspace page scrolling on dismissal without the admin bell', async () => {
+    const store = useAnnouncementStore()
+    const wrapper = mount(AnnouncementPopup)
+    store.openPopup({ ...announcement, read_at: announcement.created_at })
+    await wrapper.vm.$nextTick()
+    expect(document.body.classList.contains('modal-open')).toBe(true)
+
+    document.body.querySelector<HTMLButtonElement>('[data-testid="announcement-popup-dismiss"]')!.click()
+    await wrapper.vm.$nextTick()
+    expect(store.currentPopup).toBeNull()
+    expect(document.body.style.overflow).toBe('')
+    expect(document.body.classList.contains('modal-open')).toBe(false)
+    wrapper.unmount()
+  })
+
+  it('only releases its own lock when an announcement resets or unmounts over a dialog', async () => {
+    const store = useAnnouncementStore()
+    const dialog = mount(BaseDialog, { props: { title: 'Details', show: true } })
+    store.currentPopup = announcement
+    const popup = mount(AnnouncementPopup)
+    store.reset()
+    await popup.vm.$nextTick()
+    expect(document.body.classList.contains('modal-open')).toBe(true)
+
+    store.currentPopup = announcement
+    await popup.vm.$nextTick()
+    dialog.unmount()
+    expect(document.body.classList.contains('modal-open')).toBe(true)
+    popup.unmount()
+    expect(document.body.classList.contains('modal-open')).toBe(false)
+    expect(document.body.style.overflow).toBe('')
   })
 
   it('keeps the existing user popup dismissal behavior', async () => {

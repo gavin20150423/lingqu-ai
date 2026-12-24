@@ -49,6 +49,7 @@ const openDialogs = new Set<string>()
 
 <script setup lang="ts">
 import { computed, watch, onMounted, onUnmounted, ref, nextTick } from 'vue'
+import { useModalScrollLock } from '@/composables/useModalScrollLock'
 import Icon from '@/components/icons/Icon.vue'
 
 // 生成唯一ID以避免多个对话框时ID冲突
@@ -116,21 +117,16 @@ const handleEscape = (event: KeyboardEvent) => {
   }
 }
 
-const updateScrollLock = (isOpen: boolean) => {
-  if (isOpen) openDialogs.add(dialogId)
-  else openDialogs.delete(dialogId)
-  document.body.classList.toggle('modal-open', openDialogs.size > 0)
-}
+useModalScrollLock(() => props.show)
 
-// Prevent body scroll when modal is open and manage focus
+// Track dialog order for Escape and restore focus on close.
 watch(
   () => props.show,
   async (isOpen) => {
     if (isOpen) {
       // 保存当前焦点元素
       previousActiveElement = document.activeElement as HTMLElement
-      // 使用CSS类而不是直接操作style,更易于管理多个对话框
-      updateScrollLock(true)
+      openDialogs.add(dialogId)
 
       // 等待DOM更新后设置焦点到对话框
       await nextTick()
@@ -144,7 +140,7 @@ watch(
         firstFocusable?.focus()
       }
     } else {
-      updateScrollLock(false)
+      openDialogs.delete(dialogId)
       // 恢复之前的焦点
       if (previousActiveElement && typeof previousActiveElement.focus === 'function') {
         previousActiveElement.focus()
@@ -161,7 +157,6 @@ onMounted(() => {
 
 onUnmounted(() => {
   document.removeEventListener('keydown', handleEscape)
-  // 确保组件卸载时移除滚动锁定
-  updateScrollLock(false)
+  openDialogs.delete(dialogId)
 })
 </script>

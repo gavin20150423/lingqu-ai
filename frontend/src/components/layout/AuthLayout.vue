@@ -6,7 +6,7 @@
       <div class="auth-stage__field" aria-hidden="true" />
       <router-link to="/" class="auth-stage__brand" :aria-label="`${siteName} ${t('authLayout.homeLabel')}`">
         <span class="auth-stage__brand-mark">
-          <PublicImage :src="siteLogo || '/brand/lingqu-ai-logo.svg'" alt="" />
+          <PublicImage :src="siteLogo || DEFAULT_SITE_LOGO" alt="" />
         </span>
         <span class="auth-stage__brand-copy">
           <strong>{{ siteName }}</strong>
@@ -27,7 +27,7 @@
       </div>
 
       <router-link to="/" class="auth-stage__mobile-brand" :aria-label="`${siteName} ${t('authLayout.homeLabel')}`">
-        <PublicImage :src="siteLogo || '/brand/lingqu-ai-logo.svg'" alt="" />
+        <PublicImage :src="siteLogo || DEFAULT_SITE_LOGO" alt="" />
         <span>
           <strong>{{ siteName }}</strong>
           <small>{{ t('authLayout.brandTagline') }}</small>
@@ -55,7 +55,7 @@ import { useI18n } from 'vue-i18n'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import PublicImage from '@/components/common/PublicImage.vue'
 import { useAppStore } from '@/stores'
-import { resolveBrandLogo, resolveBrandName } from '@/constants/brand'
+import { DEFAULT_SITE_LOGO, resolveBrandLogo, resolveBrandName } from '@/constants/brand'
 import { sanitizeUrl } from '@/utils/url'
 
 const appStore = useAppStore()

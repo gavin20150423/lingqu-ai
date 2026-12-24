@@ -2,7 +2,7 @@
   <StudioShell
     :items="navItems"
     :site-name="siteName"
-    :site-logo="siteLogo === DEFAULT_SITE_LOGO ? mark : siteLogo"
+    :site-logo="siteLogo"
     :title="currentPageTitle"
     :parent="parentNavigation"
     :hide-announcement="props.hideAnnouncement"
@@ -19,8 +19,7 @@ import { useAppStore } from '@/stores/app'
 import { useAuthStore } from '@/stores/auth'
 import StudioShell from './StudioShell.vue'
 import { resolveConfiguredNav } from '@/constants/userMenu'
-import mark from '@/components/home/mark.svg'
-import { DEFAULT_SITE_LOGO, resolveBrandLogo, resolveBrandName } from '@/constants/brand'
+import { resolveBrandLogo, resolveBrandName } from '@/constants/brand'
 const route = useRoute()
 const router = useRouter()
 const props = withDefaults(defineProps<{ hideAnnouncement?: boolean }>(), {
@@ -30,7 +29,7 @@ const appStore = useAppStore()
 const authStore = useAuthStore()
 
 const siteName = computed(() => resolveBrandName(appStore.cachedPublicSettings?.site_name || appStore.siteName))
-const siteLogo = computed(() => resolveBrandLogo(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo) || DEFAULT_SITE_LOGO)
+const siteLogo = computed(() => resolveBrandLogo(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo))
 
 const navItems = computed(() => resolveConfiguredNav(appStore.cachedPublicSettings))
 
