@@ -14,7 +14,9 @@ func TestBatchedEventSinkFlushesMultipleEventsInOneInsert(t *testing.T) {
 	db, mock := newMockDB(t)
 	sink := &BatchedEventSink{db: db}
 	now := time.Date(2026, 7, 14, 3, 0, 0, 0, time.UTC)
-	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO subpilot_events (")).
+	mock.ExpectExec(regexp.QuoteMeta("INSERT INTO subpilot_events (")+".*"+
+		regexp.QuoteMeta("NULLIF($10::numeric,0)")+".*"+
+		regexp.QuoteMeta("NULLIF($23::numeric,0)")).
 		WithArgs(
 			"req-1", "group-1", "", "acct-1", "success", 0, "", 120, 80, 0.5, "stream", (*bool)(nil), now,
 			"req-2", "group-1", "", "acct-2", "failure", 502, "overloaded", 0, 0, 0.0, "", (*bool)(nil), now,

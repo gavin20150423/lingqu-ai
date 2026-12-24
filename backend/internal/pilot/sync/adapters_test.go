@@ -717,12 +717,23 @@ func TestAdminStoreRoundTripsDispatchTuning(t *testing.T) {
 	}
 }
 
+func TestHealthDeduplicatesNamespacedGatewayUUIDs(t *testing.T) {
+	for _, query := range []string{loadEventMetricsQuery, loadEventMetricsAllQuery} {
+		q := strings.ReplaceAll(query, "ul.request_id", "request_id")
+		if !strings.Contains(q, "CASE WHEN request_id ~ '^(client|local):[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$'") ||
+			!strings.Contains(q, "THEN right(request_id, 36)") ||
+			!strings.Contains(q, "ELSE COALESCE(NULLIF(request_id, ''), 'usage:'") {
+			t.Fatal("health must match gateway UUIDs once and preserve other usage IDs")
+		}
+	}
+}
+
 func TestEventSinkInsertsDispatchEvent(t *testing.T) {
 	db, mock := newMockDB(t)
 	sink := NewEventSink(db)
 	occurredAt := time.Date(2026, 6, 13, 12, 1, 0, 0, time.UTC)
 
-	mock.ExpectExec("INSERT INTO subpilot_events").
+	mock.ExpectExec(`INSERT INTO subpilot_events.*NULLIF\(\$10::numeric, 0\)`).
 		WithArgs("req-1", "group-a", "key-1", "acct-1", string(httpapi.EventFailure), 429, string(core.ErrRateLimited), 321, 222, 1.25, "", (*bool)(nil), occurredAt).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 
@@ -755,7 +766,7 @@ func TestEventSinkBackfillsOfficialUSDFromUsageLogWhenMissing(t *testing.T) {
 	mock.ExpectQuery("SELECT COALESCE\\(COALESCE\\(ul\\.total_cost, 0\\)::float8, 0\\)::float8").
 		WithArgs("req-2", "acct-2").
 		WillReturnRows(sqlmock.NewRows([]string{"official_usd_used"}).AddRow(0.88))
-	mock.ExpectExec("INSERT INTO subpilot_events").
+	mock.ExpectExec(`INSERT INTO subpilot_events.*NULLIF\(\$10::numeric, 0\)`).
 		WithArgs("req-2", "group-a", "key-2", "acct-2", string(httpapi.EventSuccess), 0, "", 0, 0, 0.88, "", (*bool)(nil), occurredAt).
 		WillReturnResult(sqlmock.NewResult(1, 1))
 

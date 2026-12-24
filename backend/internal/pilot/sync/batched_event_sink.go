@@ -118,8 +118,9 @@ duration_ms, first_token_ms, official_usd_used, request_type, stream, created_at
 			_ = query.WriteByte(',')
 		}
 		base := index*13 + 1
+		// Explicitly type the amount so NULLIF's integer zero cannot force an int4 bind.
 		fmt.Fprintf(&query,
-			"($%d,$%d,NULLIF($%d,''),NULLIF($%d,''),$%d,NULLIF($%d,0),NULLIF($%d,''),NULLIF($%d,0),NULLIF($%d,0),NULLIF($%d,0),$%d,$%d,$%d)",
+			"($%d,$%d,NULLIF($%d,''),NULLIF($%d,''),$%d,NULLIF($%d,0),NULLIF($%d,''),NULLIF($%d,0),NULLIF($%d,0),NULLIF($%d::numeric,0),$%d,$%d,$%d)",
 			base, base+1, base+2, base+3, base+4, base+5, base+6, base+7, base+8, base+9, base+10, base+11, base+12,
 		)
 		occurredAt := event.OccurredAt

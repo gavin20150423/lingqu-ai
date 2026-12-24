@@ -420,7 +420,10 @@ WITH raw_events AS (
 		END::int AS sync_duration_ms,
 		$3::int AS degraded_threshold_ms,
 		'success' AS normalized_outcome,
-		COALESCE(NULLIF(request_id, ''), 'usage:' || id::text) AS event_key,
+		-- Billing namespaces gateway UUIDs. Match their original dispatch ID only in health metrics.
+		CASE WHEN request_id ~ '^(client|local):[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$'
+			THEN right(request_id, 36)
+			ELSE COALESCE(NULLIF(request_id, ''), 'usage:' || id::text) END AS event_key,
 		2 AS source_priority
 	FROM usage_logs
 	WHERE group_id = $1::bigint
@@ -675,7 +678,9 @@ WITH raw_events AS (
 		END::int AS sync_duration_ms,
 		COALESCE(NULLIF(cfg.max_acceptable_ttft_ms, 0), 2500)::int AS degraded_threshold_ms,
 		'success' AS normalized_outcome,
-		COALESCE(NULLIF(ul.request_id, ''), 'usage:' || ul.id::text) AS event_key,
+		CASE WHEN ul.request_id ~ '^(client|local):[[:xdigit:]]{8}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{4}-[[:xdigit:]]{12}$'
+			THEN right(ul.request_id, 36)
+			ELSE COALESCE(NULLIF(ul.request_id, ''), 'usage:' || ul.id::text) END AS event_key,
 		2 AS source_priority
 	FROM usage_logs ul
 	LEFT JOIN subpilot_group_configs cfg ON cfg.group_id = ul.group_id::text
@@ -4607,7 +4612,7 @@ func (s *EventSink) Publish(ctx context.Context, event httpapi.DispatchEvent) er
 	const query = `
 INSERT INTO subpilot_events (
 	request_id, group_id, api_key_id, account_id, event_type, status_code, error_type, duration_ms, first_token_ms, official_usd_used, request_type, stream, created_at
-) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, NULLIF($6, 0), NULLIF($7, ''), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10, 0), $11, $12, $13)`
+) VALUES ($1, $2, NULLIF($3, ''), NULLIF($4, ''), $5, NULLIF($6, 0), NULLIF($7, ''), NULLIF($8, 0), NULLIF($9, 0), NULLIF($10::numeric, 0), $11, $12, $13)`
 	_, err := s.db.ExecContext(ctx, query,
 		event.RequestID,
 		event.GroupID,
