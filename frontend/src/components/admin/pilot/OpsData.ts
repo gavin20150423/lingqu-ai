@@ -2,7 +2,7 @@ import { computed, onScopeDispose, ref, shallowRef } from 'vue'
 import { pilotGet } from './api'
 
 // Each source is independent. A sidecar failure must not hide native settlement data.
-export function useOpsQuery<T>(path: string) {
+export function useOpsQuery<T>(path: string, options: { keepPrevious?: boolean } = {}) {
   const data = shallowRef<T>()
   const loading = ref(false)
   const failed = ref(false)
@@ -16,7 +16,7 @@ export function useOpsQuery<T>(path: string) {
   async function read(params?: Record<string, unknown>, poll = 0) {
     stop()
     const request = seq
-    if (!poll) data.value = undefined
+    if (!poll && !options.keepPrevious) data.value = undefined
     failed.value = false
     loading.value = true
     try {

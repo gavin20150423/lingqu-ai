@@ -1,20 +1,14 @@
 <template>
   <section class="dispatch-panel" :aria-busy="loading">
-    <div class="dp-bar" :class="{ 'dp-policy-tools': tab === 'policy' }">
+    <DispatchGroups v-if="groups.length" :groups="groups" :counts="groupCounts" :user-id="auth.user?.id"
+      :preview="preview" :model-value="groupId" :allow-all="tab !== 'policy'" :disabled="loading || trialBusy"
+      @update:model-value="tab === 'policy' ? selectPolicyGroup($event) : switchGroup($event)" />
+    <div class="dp-bar" :class="tab === 'policy' ? 'dp-policy-tools' : 'dp-filters'">
       <template v-if="tab === 'policy'">
-        <div class="dp-picker">
-          <label for="dp-policy-group" class="dp-group-title">调度分组</label>
-          <Select id="dp-policy-group" class="dp-group-picker" aria-label="选择调度分组" :model-value="groupId"
-            :options="policyGroups" searchable search-placeholder="搜索分组、平台或编号" placeholder="请选择分组"
-            :disabled="loading || !groups.length || trialBusy" @update:model-value="selectPolicyGroup">
-            <template #selected>{{ currentGroup?.name || '请选择分组' }}</template>
-          </Select>
-        </div>
         <template v-if="currentGroup && members.length">
           <label v-if="providers.size > 1" class="dp-picker">平台
-            <select v-model="previewPlatform" aria-label="试算平台" :disabled="loading || trialBusy || example" @change="resetModel">
-              <option v-for="[key, label] in providers" :key="key" :value="key">{{ label }}</option>
-            </select>
+            <PilotSelect v-model="previewPlatform" aria-label="试算平台" :options="platformOptions"
+              :disabled="loading || trialBusy || example" @update:model-value="resetModel" />
           </label>
           <div class="dp-picker">
             <label for="dp-policy-model" class="dp-group-title">试算模型</label>
@@ -28,19 +22,19 @@
           <span class="dp-note">{{ previewPlatform }} · {{ enabledCount }} / {{ previewMembers.length }} 个账号已启用</span>
         </template>
       </template>
-      <select v-else :value="groupId" aria-label="选择调度分组" :disabled="loading || !groups.length" @change="switchGroup">
-        <option value="all">全部分组 · {{ groups.length }}</option>
-        <option v-for="group in groups" :value="group.id" :key="group.id">{{ group.name }} · {{ groupCounts.get(group.id) || 0 }} 个账号</option>
-      </select>
       <template v-if="tab !== 'policy' && tab !== 'records'">
-        <select v-model="provider" aria-label="筛选平台">
-          <option value="">全部平台</option>
-          <option v-for="[id, label] in providers" :key="id" :value="id">{{ label }}</option>
-        </select>
-        <input v-model.trim="text" type="search" placeholder="搜索账号、模型、分组" aria-label="搜索账号、模型、分组" />
+        <PilotSelect v-model="provider" class="dp-choose-platform" aria-label="筛选平台"
+          :options="[{ value: '', label: '全部平台' }, ...platformOptions]" :searchable="providers.size > 6" />
+        <label class="dp-keywords">
+          <Icon name="search" size="sm" />
+          <input v-model.trim="text" type="search" placeholder="搜索账号、模型、分组" aria-label="搜索账号、模型、分组" />
+        </label>
+        <button v-if="filtered" type="button" class="dp-link" @click="resetFilters">重置筛选</button>
       </template>
-      <span v-if="tab !== 'policy'" class="dp-push dp-note">{{ dashboard ? '更新于 ' + time(dashboard.updatedAt) : '' }}</span>
-      <button class="dp-btn" :class="{ 'dp-push': tab === 'policy' }" type="button" :disabled="loading || trialBusy" @click="refresh">{{ loading ? '读取中…' : '刷新' }}</button>
+      <span v-if="tab !== 'policy'" class="dp-push dp-note dp-updated">{{ dashboard ? '更新于 ' + time(dashboard.updatedAt) : '' }}</span>
+      <button class="dp-btn" :class="{ 'dp-push': tab === 'policy' }" type="button" :disabled="loading || trialBusy" @click="refresh">
+        <Icon name="refresh" size="sm" :class="{ 'animate-spin': loading }" />{{ loading ? '读取中…' : '刷新' }}
+      </button>
     </div>
     <p v-if="error" class="dp-alert" role="alert">{{ error }}</p>
     <p v-if="dashboard?.healthDataStale" class="dp-alert">健康数据尚未更新，下方保留上次结果。</p>
@@ -55,85 +49,144 @@
         <div v-else class="dp-empty">{{ groups.length ? '找不到所选分组，请重新选择。' : '暂无分组，请先关联账号与分组。' }}</div>
       </template>
       <template v-else>
-        <div class="dp-stats">
-          <button v-for="stat in stats" type="button" :key="stat.id" :aria-pressed="gradeFilter === stat.id" @click="gradeFilter = stat.id">
-            <span><i v-if="stat.id" class="dp-dot" :data-state="stat.id"></i>{{ stat.label }}</span>
+        <div class="dp-stats" role="group" aria-label="按调度状态筛选">
+          <button type="button" class="dp-total" :aria-pressed="!gradeFilter" @click="gradeFilter = ''">
+            <svg class="dp-ring" viewBox="0 0 40 40" aria-hidden="true">
+              <circle cx="20" cy="20" r="17" />
+              <circle v-for="stat in stats" :key="stat.id" cx="20" cy="20" r="17" pathLength="100"
+                :data-grade="stat.id" :stroke-dasharray="stat.percent + ' 100'" :stroke-dashoffset="-stat.offset" />
+            </svg>
+            <span>全部<small>按分组统计</small></span>
+            <b>{{ matches.length }}</b>
+          </button>
+          <button v-for="stat in stats" type="button" :key="stat.id" :data-grade="stat.id"
+            :aria-pressed="gradeFilter === stat.id" @click="gradeFilter = gradeFilter === stat.id ? '' : stat.id">
+            <span><i class="dp-dot"></i>{{ stat.label }}</span>
             <b>{{ stat.count }}</b>
+            <span class="dp-share" aria-hidden="true"><i :style="{ width: stat.percent + '%' }" /></span>
           </button>
         </div>
-        <div class="dp-bar">
-          <strong>{{ tab === 'health' ? '调度健康与恢复' : '账号分布' }}</strong>
-          <span class="dp-note">共 {{ visible.length }} 条 · 按账号与分组分别统计</span>
-          <span v-if="tab === 'health'" class="dp-note dp-push">{{ probeAllowed ? '手动探测将调用上游' : '手动探测已关闭' }}</span>
-          <template v-else>
-            <span class="dp-push dp-note" v-if="dashboard.runtime">调度器配置 · 自动恢复{{ dashboard.runtime.dispatchAutoRecover ? '开启' : '关闭' }} · 故障回退{{ dashboard.runtime.dispatchFailOpen ? '开启' : '关闭' }}</span>
-          </template>
-        </div>
-        <div class="dp-scroll">
-          <table class="dp-table">
-            <thead><tr>
-              <th>账号 / 平台</th>
-              <th>分组</th>
-              <th>调度状态</th><th>24h 请求</th><th>24h 成功率</th><th>首字耗时</th>
-              <template v-if="tab === 'overview'"><th>策略</th><th>综合分</th></template>
-              <th v-else>健康说明</th>
-              <th>操作</th>
-            </tr></thead>
-            <tbody>
-              <tr v-for="row in slice" :key="row.group.id + '/' + row.id">
-                <td>
-                  <button type="button" class="dp-link dp-name" :title="row.name" @click="selected = row">{{ row.name }}</button>
-                  <small>{{ row.providerLabel || row.provider }} · #{{ row.id }}</small>
-                </td>
-                <td><span class="dp-name" :title="row.group.name">{{ row.group.name }}</span>
-                  <small v-if="row.forced || row.preferred">{{ row.forced ? '指定账号' : '优先账号' }}</small>
-                </td>
-                <td><i class="dp-dot" :data-state="state(row)"></i>{{ healthLabels[state(row)] }}</td>
-                <td>{{ requests(row) }}</td>
-                <td>{{ success(row) }}</td>
-                <td>{{ ms(row.ttftMs) }}</td>
-                <template v-if="tab === 'overview'">
-                  <td>
-                    <button v-if="router" type="button" class="dp-link" :title="'设置「' + row.group.name + '」的调度策略'"
-                      @click="router.push({ path: '/admin/dispatch', query: { tab: 'policy', group: row.group.id } })">
-                      {{ strategy(row.group.dispatchStrategy) }}
-                    </button>
-                    <span v-else>{{ strategy(row.group.dispatchStrategy) }}</span>
+        <section ref="directory" class="dp-directory">
+          <div class="dp-bar dp-directory-head">
+            <strong>{{ tab === 'health' ? '调度健康与恢复' : '调度账号' }}</strong>
+            <span class="dp-note" aria-live="polite">{{ gradeFilter ? healthLabels[gradeFilter] + ' · ' : '' }}{{ visible.length }} 条</span>
+            <div class="dp-note dp-legend">
+              <span><i data-state="healthy"></i>正常</span><span><i data-state="degraded"></i>慢响应</span>
+              <span><i data-state="failed"></i>失败</span><span><i data-state="cooldown"></i>冷却</span>
+            </div>
+            <span v-if="tab === 'health'" class="dp-note dp-push">{{ canProbe ? '手动探测将调用上游' : '手动探测已关闭' }}</span>
+            <div v-else-if="dashboard.runtime" class="dp-push dp-runtime">
+              <span v-for="flag in runtimeFlags" :key="flag.name" :class="{ 'is-on': flag.enabled }">
+                <Icon :name="flag.enabled ? 'checkCircle' : 'ban'" size="xs" />{{ flag.name }}{{ flag.enabled ? '' : '已关' }}
+              </span>
+            </div>
+          </div>
+          <div class="dp-scroll dp-list-scroll">
+            <table class="dp-table dp-list" aria-label="调度账号与分组">
+              <thead><tr>
+                <th>账号 / 平台</th>
+                <th>{{ tab === 'overview' ? '分组 / 策略' : '分组' }}</th>
+                <th title="健康、降级、待恢复、待检测、暂停">调度状态 <Icon name="arrowDown" size="xs" class="inline" /></th>
+                <th title="近 24 小时每类最近 24 次，右侧为最新，详情可查看最近 60 次">探测历史 <span class="dp-recent">24h · 最新在右</span></th>
+                <th class="dp-num">24h 请求</th><th class="dp-num">24h 成功率</th><th class="dp-num">首字耗时</th>
+                <th v-if="tab === 'overview'" class="dp-num">综合分</th>
+                <th v-else>健康说明</th>
+                <th>操作</th>
+              </tr></thead>
+              <tbody>
+                <tr v-for="row in slice" :key="row.group.id + '/' + row.id" :data-grade="state(row)">
+                  <td class="dp-account">
+                    <div class="dp-identity">
+                      <span class="dp-platform" :data-provider="row.provider"><PlatformIcon :platform="row.provider as GroupPlatform" size="md" /></span>
+                      <div>
+                        <button type="button" class="dp-link dp-name" :title="row.name" @click="selected = row">{{ row.name }}</button>
+                        <small>{{ row.providerLabel || row.provider }} · #{{ row.id }}</small>
+                      </div>
+                    </div>
                   </td>
-                  <td><span v-if="row.dispatchScore && row.healthDataAvailable !== false" class="dp-score">{{ row.dispatchScore.total.toFixed(1) }}</span><span v-else>—</span></td>
-                </template>
-                <td v-else><span class="dp-name dp-reason" :title="healthReason(row, now)">{{ healthReason(row, now) }}</span></td>
-                <td><button type="button" class="dp-link" @click="selected = row">查看详情</button></td>
-              </tr>
-            </tbody>
-          </table>
-          <div v-if="!slice.length" class="dp-empty">{{ !dashboard.channels?.length ? '还没有关联账号' : '没有符合条件的账号' }}</div>
-        </div>
-        <div v-if="pages > 1" class="dp-bar">
-          <span class="dp-note dp-push">第 {{ page }} / {{ pages }} 页</span>
-          <button type="button" class="dp-btn" :disabled="page <= 1" @click="page--">上一页</button>
-          <button type="button" class="dp-btn" :disabled="page >= pages" @click="page++">下一页</button>
-        </div>
-        <DispatchAccount v-if="selected" ref="account" :row="selected"
-          :writable="writable && (!!isolated || !!manage)" :probe-allowed="probeAllowed" @close="selected = undefined" @saved="load(false)" />
+                  <td class="dp-scope"><span class="dp-name" :title="row.group.name">{{ row.group.name }}</span>
+                    <small v-if="tab === 'overview' || row.forced || row.preferred">
+                      <template v-if="tab === 'overview'">
+                        <button v-if="router && !preview" type="button" class="dp-strategy" :title="'设置「' + row.group.name + '」的调度策略'"
+                          @click="router.push({ path: '/admin/dispatch', query: { tab: 'policy', group: row.group.id } })">
+                          {{ strategy(row.group.dispatchStrategy) }}<Icon name="chevronRight" size="xs" />
+                        </button>
+                        <span v-else>{{ strategy(row.group.dispatchStrategy) }}</span>
+                      </template>
+                      <span v-if="row.forced || row.preferred" class="dp-pinned">{{ row.forced ? '指定账号' : '优先账号' }}</span>
+                    </small>
+                  </td>
+                  <td class="dp-status"><span class="dp-health" :title="healthReason(row, now)">
+                    <Icon :name="gradeIcons[state(row)]" size="xs" />{{ healthLabels[state(row)] }}
+                  </span></td>
+                  <td class="dp-history">
+                    <DispatchHistory :timeline="timeline(row)" @retry="retry(row.group.id)" />
+                  </td>
+                  <td class="dp-num" data-label="24h 请求">{{ requests(row) }}</td>
+                  <td class="dp-num" data-label="成功率">
+                    <span class="dp-percent" :class="{ 'has-rate': dailyRate(row) != null }" :title="failureCount(row)">
+                      <span v-if="dailyRate(row) != null" class="dp-meter" aria-hidden="true">
+                        <i :style="{width: dailyRate(row) + '%'}"></i>
+                      </span>{{ success(row) }}
+                    </span>
+                  </td>
+                  <td class="dp-num" data-label="首字耗时">{{ ms(row.ttftMs) }}</td>
+                  <td v-if="tab === 'overview'" class="dp-num" data-label="综合分">
+                    <b v-if="row.dispatchScore && row.healthDataAvailable !== false">{{ row.dispatchScore.total.toFixed(1) }}</b><span v-else>—</span>
+                  </td>
+                  <td v-else class="dp-explain"><span class="dp-name dp-reason" :title="healthReason(row, now)">{{ healthReason(row, now) }}</span></td>
+                  <td class="dp-row-action">
+                    <button class="dp-link dp-probe" type="button" :title="probeBlock(row) || '手动探测 · 将调用上游，可能产生费用'"
+                      :disabled="!!probeBlock(row) || probing.has(row.id)" @click="probe(row)">
+                      <Icon :name="probing.has(row.id) ? 'refresh' : 'bolt'" :class="{ 'animate-spin': probing.has(row.id) }" size="xs" />
+                      {{ probing.has(row.id) ? '探测中' : '探测' }}
+                    </button>
+                    <button type="button" class="dp-link" @click="selected = row">详情<Icon name="chevronRight" size="xs" /></button>
+                    <small v-if="result[row.id]" class="dp-result" role="status" :class="{ failed: !result[row.id].success }">{{ result[row.id].label }}</small>
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+            <div v-if="!slice.length" class="dp-empty">{{ !dashboard.channels?.length ? '还没有关联账号' : '没有符合条件的账号' }}
+              <button v-if="filtered" class="dp-link" type="button" @click="resetFilters">重置筛选</button>
+            </div>
+          </div>
+          <div v-if="pages > 1" class="dp-bar dp-footer">
+            <span class="dp-note dp-push">第 {{ page }} / {{ pages }} 页</span>
+            <button type="button" class="dp-btn" :disabled="page <= 1" @click="changePage(-1)">上一页</button>
+            <button type="button" class="dp-btn" :disabled="page >= pages" @click="changePage(1)">下一页</button>
+          </div>
+        </section>
+        <DispatchAccount v-if="selected" ref="account" :row="selected" :preview="preview"
+          :writable="!preview && writable && (!!isolated || !!manage)" :probe-allowed="canProbe"
+          :timeline="timeline(selected)" :probing="probing.has(selected.id)" :probe-block="probeBlock(selected)" :result="result[selected.id]"
+          @probe="probe(selected)" @retry="retry(selected.group.id)" @close="selected = undefined" @saved="load(false)" />
       </template>
     </template>
   </section>
 </template>
 
 <script setup lang="ts">
-import { computed, inject, ref, shallowRef, watch } from 'vue'
+import { computed, inject, nextTick, ref, shallowRef, watch } from 'vue'
 import { routerKey } from 'vue-router'
 import { useAuthStore } from '@/stores/auth'
+import type { GroupPlatform } from '@/types'
+import PlatformIcon from '@/components/common/PlatformIcon.vue'
+import Icon from '@/components/icons/Icon.vue'
 import Select from '@/components/common/Select.vue'
-import { pilotGet } from './api'
+import PilotSelect from './PilotSelect.vue'
+import { pilotGet, pilotPost } from './api'
+import { usePilotAction } from './usePilotAction'
+import { useDispatchHistory } from './useDispatchHistory'
+import DispatchGroups from './DispatchGroups.vue'
+import DispatchHistory from './DispatchHistory.vue'
 import { type Dashboard, type Channel, grade, healthLabels, healthReason, ms, strategy, success, time } from './DispatchData'
 import DispatchPolicy from './DispatchPolicy.vue'
 import DispatchAccount from './DispatchAccount.vue'
 import DispatchRecords from './DispatchRecords.vue'
 import './Dispatch.css'
 
-const props = defineProps<{ tab: string, writable: boolean, probeAllowed: boolean, isolated?: boolean, embedded?: boolean, manage?: boolean }>()
+const props = defineProps<{ tab: string, writable: boolean, probeAllowed: boolean, isolated?: boolean, embedded?: boolean, manage?: boolean, preview?: boolean }>()
 const router = inject(routerKey, null)
 const auth = useAuthStore()
 const groupKey = computed(() => auth.user?.id ? 'lingqu:pilot:group:' + auth.user.id : '')
@@ -144,8 +197,14 @@ const reload = ref(0)
 const groupId = ref('all')
 const provider = ref('')
 const text = ref('')
-const gradeFilter = ref('')
+const gradeFilter = ref<keyof typeof healthLabels | ''>('')
 const page = ref(1)
+const directory = ref<HTMLElement>()
+async function changePage(delta: number) {
+  page.value += delta
+  await nextTick()
+  directory.value?.scrollIntoView?.({ block: 'start' })
+}
 const now = ref(Date.now())
 const selected = shallowRef<Channel>()
 const account = ref<{ canLeave: () => boolean }>()
@@ -158,15 +217,12 @@ const groupCounts = computed(() => {
 })
 const currentGroup = computed(() => groups.value.find(group => group.id === groupId.value))
 const members = computed(() => (dashboard.value?.channels || []).filter(row => groupId.value === 'all' || row.group.id === groupId.value))
-const policyGroups = computed(() => groups.value.map(group => ({
-  value: group.id, label: group.name + ' · ' + (groupCounts.value.get(group.id) || 0) + ' 个账号',
-  description: group.platform + ' #' + group.id
-})))
 const previewPlatform = ref('')
 const previewModel = ref('')
 const trialBusy = ref(false)
 const example = ref(false)
 const providers = computed(() => new Map(members.value.map(row => [row.provider, row.providerLabel || row.provider])))
+const platformOptions = computed(() => Array.from(providers.value, ([value, label]) => ({ value, label, platform: value })))
 const previewMembers = computed(() => members.value.filter(row => row.provider === previewPlatform.value))
 const enabledCount = computed(() => previewMembers.value.filter(row => row.enabled).length)
 const models = computed(() => {
@@ -198,34 +254,109 @@ function initPreview() {
 const matches = computed(() => members.value.filter(row => {
   if (provider.value && row.provider !== provider.value) return false
   if (!text.value) return true
-  return [row.name, row.provider, row.id, row.group.name, row.model, row.probeModel, ...(row.availableModels || [])]
+  return [row.name, row.provider, row.providerLabel, row.id, '#' + row.id, row.group.name, row.model, row.probeModel, ...(row.availableModels || [])]
     .some(value => value?.toLowerCase().includes(text.value.toLowerCase()))
 }))
 function state(row: Channel) {
   return grade(row, now.value)
 }
+const gradeIcons = {
+  healthy: 'checkCircle', degraded: 'exclamationTriangle', unhealthy: 'exclamationCircle', unknown: 'clock', paused: 'ban'
+} as const
+const gradeOrder = Object.keys(gradeIcons) as (keyof typeof gradeIcons)[]
+const runtimeFlags = computed(() => [
+  { name: '自动恢复', enabled: dashboard.value?.runtime?.dispatchAutoRecover },
+  { name: '故障回退', enabled: dashboard.value?.runtime?.dispatchFailOpen }
+].filter(f => f.enabled != null))
+function dailyRate(row: Channel) {
+  const day = row.healthWindows?.find(w => w.window === '24h')
+  return day?.requests && Number.isFinite(day.successRate) ? Math.min(100, Math.max(0, day.successRate)) : null
+}
+function failureCount(row: Channel) {
+  const day = row.healthWindows?.find(w => w.window === '24h')
+  return day?.requests && Number.isFinite(day.failures)
+    ? '近 24 小时失败 ' + day.failures.toLocaleString() + ' 次' : '近 24 小时暂无失败统计'
+}
 function requests(row: Channel) {
   // Use the same rolling sample as the success column, including failed attempts.
   return (row.healthWindows?.find(w => w.window === '24h')?.requests ?? row.request24h)?.toLocaleString() ?? '—'
 }
-const stats = computed(() => {
-  const counts = new Map<string, number>()
-  for (const row of matches.value) counts.set(state(row), (counts.get(state(row)) || 0) + 1)
-  return [{ id: '', label: '全部', count: matches.value.length },
-    ...Object.entries(healthLabels).map(([id, label]) => ({ id, label, count: counts.get(id) || 0 }))]
+// Respect server order within each grade and leave the scheduler snapshot untouched.
+const buckets = computed(() => {
+  const result = new Map(gradeOrder.map(id => [id, [] as Channel[]]))
+  for (const row of matches.value) result.get(state(row))?.push(row)
+  return result
 })
-const visible = computed(() => matches.value.filter(row => !gradeFilter.value || state(row) === gradeFilter.value))
+const stats = computed(() => {
+  let offset = 0
+  return Array.from(buckets.value, ([id, rows]) => {
+    const percent = rows.length / (matches.value.length || 1) * 100
+    const result = { id, label: healthLabels[id], count: rows.length, percent, offset }
+    offset += percent
+    return result
+  })
+})
+const visible = computed(() => gradeFilter.value
+  ? buckets.value.get(gradeFilter.value) ?? []
+  : Array.from(buckets.value.values()).flat())
+const filtered = computed(() => Boolean(text.value || provider.value || gradeFilter.value || groupId.value !== 'all'))
 const pages = computed(() => Math.max(1, Math.ceil(visible.value.length / 30)))
 const slice = computed(() => visible.value.slice((page.value - 1) * 30, page.value * 30))
+const previewActive = computed(() => import.meta.env.DEV && !!props.isolated && !!props.preview && props.tab === 'overview')
+const historyRows = computed(() => {
+  if (!['overview', 'health'].includes(props.tab)) return []
+  return selected.value ? [...slice.value, selected.value] : slice.value
+})
+const { timeline, retry } = useDispatchHistory(dashboard, historyRows, previewActive)
+const runAction = usePilotAction()
+const probing = ref(new Set<string>())
+const result = ref<Record<string, { success: boolean, label: string }>>({})
+const canProbe = computed(() => previewActive.value || (props.probeAllowed && !props.isolated && !props.preview))
+function probeBlock(row: Channel) {
+  if (!canProbe.value) return '手动探测未开启'
+  if ((row.quotaSuspendedUntilMs || 0) > now.value) return '账号配额已挂起'
+  if (row.accountStatus !== 'error' && state(row) === 'paused') return '账号已暂停'
+  return ''
+}
+interface ProbeResponse { success: boolean, latencyMs?: number, statusCode?: number }
+async function probe(row: Channel) {
+  const id = row.id
+  if (probeBlock(row) || probing.value.has(id)) return
+  probing.value.add(id)
+  delete result.value[id]
+  try {
+    const response = import.meta.env.DEV && previewActive.value
+      ? await (await import('./DispatchPreview')).previewProbe(row)
+      : await runAction(() => pilotPost<ProbeResponse>('channels/' + encodeURIComponent(id) + '/probe', {}))
+    const status = response.statusCode && response.statusCode >= 400 ? ' · HTTP ' + response.statusCode : ''
+    result.value[id] = {
+      success: response.success,
+      label: response.success ? '探测成功 · ' + ms(response.latencyMs) : '探测失败' + status
+    }
+    await load(false)
+  } catch (e) {
+    if ((e as { code?: string })?.code === 'STEP_UP_CANCELLED') return
+    result.value[id] = { success: false, label: '未获得探测结果' }
+  } finally {
+    probing.value.delete(id)
+  }
+}
 function canLeave() {
   return !trialBusy.value && (policy.value?.canLeave() ?? true) && (account.value?.canLeave() ?? true)
 }
 defineExpose({ canLeave })
-function switchGroup(event: Event) {
-  const select = event.target as HTMLSelectElement
-  if (!canLeave()) { select.value = groupId.value; return }
-  groupId.value = select.value
+function switchGroup(value: string) {
+  if (!canLeave() || groupId.value === value) return
+  groupId.value = value
   provider.value = ''
+  gradeFilter.value = ''
+}
+function resetFilters() {
+  if (!canLeave()) return
+  groupId.value = 'all'
+  provider.value = ''
+  text.value = ''
+  gradeFilter.value = ''
 }
 function selectPolicyGroup(value: string | number | boolean | null) {
   if (typeof value !== 'string' || value === groupId.value || !canLeave()) return
@@ -269,7 +400,9 @@ async function load(reset: boolean) {
   error.value = ''
   loading.value = true
   try {
-    const data = await pilotGet<Dashboard>('dashboard')
+    const data = import.meta.env.DEV && previewActive.value
+      ? (await import('./DispatchPreview')).previewDashboard()
+      : await pilotGet<Dashboard>('dashboard')
     if (seq !== request) return
     dashboard.value = data
     now.value = Date.now()
@@ -278,6 +411,7 @@ async function load(reset: boolean) {
       selected.value = data.channels?.find(row => row.id === active.id && row.group.id === active.group.id) || active
     }
     alignGroup()
+    if (!providers.value.has(provider.value)) provider.value = ''
     if (reset) {
       reload.value++
       example.value = false

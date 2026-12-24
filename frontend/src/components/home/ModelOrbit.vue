@@ -48,6 +48,7 @@ import { createDust } from './dust'
 
 const props = defineProps<{
   running: boolean
+  daylight: boolean
   selected: string
   models: readonly { key: string, name: string, iconModel: string }[]
 }>()
@@ -107,10 +108,10 @@ function draw() {
   const sin = Math.sin(tilt)
   const cos = Math.cos(tilt)
   const r = diameter / 2
-  paint?.(angle, tilt)
+  paint?.(angle, tilt, props.daylight)
   const px = near && props.running ? (pointerX + .5) * innerWidth : -300
   const py = near && props.running ? (pointerY + .5) * innerHeight : -300
-  particles?.draw(angle, tilt, r, px, py, props.running)
+  particles?.draw(angle, tilt, r, px, py, props.running, props.daylight)
   system.value.style.transform = `translate(-50%,-50%) translate3d(${driftX*22}px,${driftY*20}px,0)`
   points.forEach((p, i) => {
     const node = nodes[i]
@@ -299,6 +300,9 @@ function away() {
   pointerX = pointerY = 0
 }
 watch(() => props.running, sync)
+watch(() => props.daylight, () => {
+  if (!props.running) draw()
+})
 watch(() => props.selected, key => {
   if (!key) {
     const wasCentered = focus.value >= 0

@@ -4,6 +4,9 @@ import OperationsPanel from '../OperationsPanel.vue'
 
 const { pilotGet, pilotPost } = vi.hoisted(() => ({ pilotGet: vi.fn(), pilotPost: vi.fn() }))
 vi.mock('../api', () => ({ pilotGet, pilotPost }))
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
+const toast = vi.hoisted(() => ({ showError: vi.fn(), showWarning: vi.fn() }))
+vi.mock('@/stores/app', () => ({ useAppStore: () => toast }))
 
 function open(tab: string, probeAllowed = false) {
   return mount(OperationsPanel, {
@@ -100,6 +103,104 @@ describe('运营管理', () => {
     expect(confirm).toHaveBeenCalledTimes(2)
     expect(pilotPost).toHaveBeenCalledWith('channel-balances/accounts/12/refresh')
     expect(wrapper.text()).toContain('余额已更新')
+    wrapper.unmount()
+  })
+
+  it('单个查询展示进度、失败提醒、重试结果，失败时保留原余额且不外显原始错误', async () => {
+    pilotGet.mockResolvedValue({ items: [{ ...account, balance_updated_time: 1780000000, low_balance: true }] })
+    let reject!: (e: unknown) => void
+    pilotPost.mockReturnValueOnce(new Promise((_resolve, fail) => { reject = fail }))
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = open('balances', true)
+    await flushPromises()
+    const refresh = wrapper.get('td .op-action')
+    await refresh.trigger('click')
+    expect(wrapper.get('tbody tr').attributes('aria-busy')).toBe('true')
+    expect(wrapper.get('tbody').text()).toContain('正在查询')
+    expect(refresh.attributes('disabled')).toBeDefined()
+    reject({ status: 502, message: 'sensitive-value' })
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toContain('「上游 A」 查询失败')
+    expect(wrapper.text()).not.toContain('sensitive-value')
+    expect(toast.showError).toHaveBeenCalledOnce()
+    expect(wrapper.get('tbody').text()).toContain('100 USD')
+    expect(wrapper.get('tbody').text()).toContain('余额不足')
+    expect(refresh.text()).toBe('重新查询')
+    pilotPost.mockResolvedValueOnce({ success: true })
+    pilotGet.mockRejectedValueOnce(new Error())
+    await refresh.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('tbody').text()).toContain('查询成功')
+    expect(wrapper.get('[role=alert]').text()).toContain('当前显示上次记录')
+    expect(toast.showWarning).toHaveBeenCalledOnce()
+    wrapper.unmount()
+  })
+
+  it('未同步的余额占位不计作余额不足，批量操作分别显示成功、失败和跳过', async () => {
+    pilotGet.mockResolvedValue({
+      summary: { total: 3, monitored: 3, alert_enabled: 1, low_balance: 2 },
+      items: [
+        { ...account, balance_updated_time: 0, low_balance: true },
+        { ...account, id: 13, balance_updated_time: 1780000000, low_balance: true, alert_enabled: true, threshold: 200 },
+        { ...account, id: 14, balance_updated_time: 1780000000 }
+      ]
+    })
+    pilotPost.mockResolvedValueOnce({ success: true, succeeded: 1, failed: 1, skipped: 1, results: [
+      { id: 12, skipped: true, success: false }, { id: 13, success: false }, { id: 14, success: true }
+    ] })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = open('balances', true)
+    await wrapper.setProps({ manage: true })
+    await flushPromises()
+    expect(wrapper.get('.balance-counts button[data-tone=bad]').text()).toContain('余额不足1')
+    await wrapper.findAll('button').find(b => b.text() === '更新全部余额')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.get('[role=alert]').text()).toContain('已更新 1 个，失败 1 个，跳过 1 个')
+    expect(wrapper.findAll('tbody .query-state').map(n => n.text())).toEqual(['已跳过', '查询失败', '查询成功'])
+    await wrapper.findAll('button').find(b => b.text() === '只看失败')!.trigger('click')
+    expect(wrapper.findAll('tbody tr')).toHaveLength(1)
+    expect(wrapper.get('tbody').text()).toContain('#13')
+    wrapper.unmount()
+  })
+
+  it('本地演示不调用真实账号接口，也不允许编辑模拟账号', async () => {
+    vi.useFakeTimers()
+    const wrapper = mount(OperationsPanel, {
+      props: { tab: 'balances', writable: true, probeAllowed: false, manage: true, isolated: true, preview: true },
+      global: { stubs: { Icon: true, RouterLink: true } }
+    })
+    await flushPromises()
+    expect(wrapper.text()).not.toContain('编辑')
+    const problem = wrapper.findAll('tbody tr').find(r => r.text().includes('北辰网关'))!
+    await problem.get('.op-action').trigger('click')
+    await vi.advanceTimersByTimeAsync(1200)
+    expect(problem.text()).toContain('查询失败')
+    expect(pilotGet).not.toHaveBeenCalled()
+    expect(pilotPost).not.toHaveBeenCalled()
+    await wrapper.setProps({ preview: false })
+    await flushPromises()
+    expect(pilotGet).toHaveBeenCalledOnce()
+    expect(wrapper.text()).not.toContain('北辰网关')
+    expect(wrapper.text()).not.toContain('查询余额')
+    wrapper.unmount()
+  })
+
+  it('兼容只有汇总的旧响应，取消二次授权时不报错，也不猜测单个账号状态', async () => {
+    pilotGet.mockResolvedValue({ summary: { total: 1, monitored: 1 }, items: [account] })
+    pilotPost.mockRejectedValueOnce({ code: 'STEP_UP_CANCELLED' })
+      .mockResolvedValueOnce({ succeeded: 1, failed: 0 })
+    vi.spyOn(window, 'confirm').mockReturnValue(true)
+    const wrapper = open('balances', true)
+    await wrapper.setProps({ manage: true })
+    await flushPromises()
+    await wrapper.get('td .op-action').trigger('click')
+    await flushPromises()
+    expect(wrapper.find('[role=alert]').exists()).toBe(false)
+    expect(toast.showError).not.toHaveBeenCalled()
+    await wrapper.findAll('button').find(b => b.text() === '更新全部余额')!.trigger('click')
+    await flushPromises()
+    expect(wrapper.text()).toContain('已更新 1 个，失败 0 个')
+    expect(wrapper.find('.query-state').exists()).toBe(false)
     wrapper.unmount()
   })
 

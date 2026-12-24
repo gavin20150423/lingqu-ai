@@ -58,6 +58,50 @@ async function open(tab: string, writable = true) {
 }
 
 describe('智能调度', () => {
+  it('sorts all matches by scheduling state before pagination and preserves server order for ties', async () => {
+    const channels = [
+      { ...member, id: 'paused', name: '已暂停', schedulable: false },
+      { ...member, id: 'unsampled', healthDataAvailable: false },
+      { ...member, id: 'recover', dispatchHealthGrade: 'unhealthy' },
+      { ...member, id: 'slow', dispatchHealthGrade: 'degraded' },
+      ...Array.from({length: 27}, (_, i) => ({ ...member, id: String(i), name: '正常 ' + i }))
+    ]
+    get.mockResolvedValueOnce({ groups: [group], channels })
+    const wrapper = await open('overview')
+    const rows = () => wrapper.findAll('.dp-list tbody tr')
+    expect(rows().map(r => r.attributes('data-grade'))).toEqual([
+      ...Array(27).fill('healthy'), 'degraded', 'unhealthy', 'unknown'
+    ])
+    expect(rows()[0].text()).toContain('正常 0')
+    expect(rows()[26].text()).toContain('正常 26')
+    await wrapper.get('.dp-footer button:last-child').trigger('click')
+    expect(rows().map(r => r.attributes('data-grade'))).toEqual(['paused'])
+    await wrapper.get('.dp-stats [data-grade="healthy"][type="button"]').trigger('click')
+    expect(rows()).toHaveLength(27)
+    expect(channels[0].id).toBe('paused')
+    expect(get.mock.calls.filter(([path]) => path === 'dashboard')).toHaveLength(1)
+    expect(post).not.toHaveBeenCalled()
+    wrapper.unmount()
+  })
+
+  it('searches by group platform and clears incompatible filters on group change', async () => {
+    const next = { ...group, id: '19', name: '新分组', platform: 'gemini' }
+    get.mockResolvedValueOnce({ groups: [group, next], channels: [
+      member, { ...member, group: next, name: '另外一个账号', id: '42', schedulable: false, provider: 'gemini' }
+    ] })
+    const wrapper = await open('overview')
+    await wrapper.get('.dp-stats button[data-grade="healthy"]').trigger('click')
+    await wrapper.get('.dp-groups input[type=search]').setValue('gemini')
+    const options = wrapper.findAll('.dg-grid button:not(.dg-all)')
+    expect(options).toHaveLength(1)
+    expect(options[0].text()).toContain('新分组')
+    await options[0].trigger('click')
+    await flushPromises()
+    expect(wrapper.get('.dp-account').text()).toContain('另外一个账号')
+    expect(wrapper.get('.dp-stats .dp-total').attributes('aria-pressed')).toBe('true')
+    wrapper.unmount()
+  })
+
   it('keeps the prior non-stream setting and submits only changed group fields with revision', async () => {
     const wrapper = await open('policy')
     expect(put).not.toHaveBeenCalled()
@@ -237,19 +281,19 @@ describe('智能调度', () => {
     wrapper.unmount()
   })
 
-  it('only runs the account health probe after explicit confirmation', async () => {
+  it.each(['探测', '手动探测'])('runs %s in one click without prompting or probing on open', async label => {
     const wrapper = await open('health')
     await wrapper.setProps({ isolated: false, probeAllowed: true })
-    await wrapper.get('button.dp-name').trigger('click')
-    const probe = wrapper.findAll('button').find(b => b.text() === '手动探测')!
-    vi.mocked(window.confirm).mockReturnValueOnce(false)
-    await probe.trigger('click')
+    if (label === '手动探测') await wrapper.get('button.dp-name').trigger('click')
+    const probe = wrapper.findAll(label === '探测' ? '.dp-list tbody button' : 'button').find(b => b.text() === label)!
     expect(post).not.toHaveBeenCalled()
     post.mockResolvedValueOnce({ success: true, latencyMs: 75 })
     await probe.trigger('click')
     await flushPromises()
+    expect(window.confirm).not.toHaveBeenCalled()
+    expect(post).toHaveBeenCalledTimes(1)
     expect(post).toHaveBeenCalledWith('channels/9/probe', {})
-    expect(wrapper.text()).toContain('检测成功 · 75 ms')
+    expect(wrapper.text()).toContain('探测成功 · 75 ms')
     wrapper.unmount()
   })
 

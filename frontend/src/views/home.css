@@ -350,7 +350,7 @@
 .lingqu-home :deep(.exhibit .cta svg) { transition: transform .24s; }
 .lingqu-home :deep(.exhibit .cta:hover svg) { transform: translateX(3px); }
 
-/* The stage changes with the page. Text and controls over the globe keep their night palette. */
+/* Daylight stage */
 .lingqu-home.daylight {
   --ink: #182438;
   --copy: #415674;
@@ -362,11 +362,11 @@
 }
 .daylight .space {
   background:
-    radial-gradient(ellipse at 9% 57%, #c9eef9b8, transparent 46%),
-    radial-gradient(ellipse at 94% 33%, #dcdfffad, transparent 48%),
-    radial-gradient(ellipse at center, #c8e0ff, #f7faff 75%);
+    radial-gradient(ellipse at 24% 42%, #daf5ffbd, transparent 45%),
+    radial-gradient(ellipse at 77% 56%, #e2e6ffad, transparent 49%),
+    radial-gradient(ellipse at center, #e5f1ff, #fcfdff 78%);
 }
-.daylight .grid-sky { stroke: #5781b4; opacity: .16; }
+.daylight .grid-sky { stroke: #5b8cd2; opacity: .1; }
 .daylight :deep(:is(button,a):focus-visible) { outline-color: var(--blue); }
 .daylight .mast nav, .daylight .guide, .daylight .company, .daylight .specialty { color: var(--copy); }
 .daylight .guide:hover, .daylight .mast a:not(.login):hover, .daylight .focus-model strong svg { color: var(--blue); }
@@ -390,13 +390,76 @@
 .daylight .chapters button::after { background: #849bbc; }
 .daylight .chapters button:is([aria-current],:hover)::after { background: var(--blue); box-shadow: 0 0 9px #386dd955; }
 .daylight .chapters span { background: white; color: var(--ink); box-shadow: 0 4px 20px #18376124; }
-.daylight .stage-copy, .daylight :deep(.hub) { color: #f2f8ff; }
-.daylight .stage-copy :is(button,a):focus-visible { outline-color: #9fdfff; }
-.daylight :deep(.earth) { background-color: #071629; }
-.daylight :deep(.ring) { border-color: #3b82bc60; }
-.daylight :deep(.ring-2) { border-color: #8055bf54; }
-.daylight :deep(.node small) { color: #fff; background: #102346ed; padding: 2px 7px; border-radius: 6px; text-shadow: none; }
-.daylight .focus-model .glyph { background-color: #10233d; box-shadow: 0 8px 24px #12336822; }
+.daylight :deep(.hub) { color: #f2f8ff; }
+.daylight .lead { color: #122750; }
+.daylight .headline h1 span {
+  background-image: linear-gradient(160deg, #0b368c 4%, #175ed9 64%, #5562e4);
+}
+.daylight .headline p { color: #364e70; text-shadow: none; }
+.daylight .actions button {
+  background: #ffffffd9;
+  border-color: #a7bfdf;
+  color: #1f385d;
+  box-shadow: 0 4px 10px #184b9e0d;
+}
+.daylight .actions button:hover { background: white; border-color: #749fdf; }
+.daylight .actions .primary {
+  background: linear-gradient(112deg, #0a64db, #415ce1);
+  border-color: #165cdc;
+  box-shadow: inset 0 1px #ffffff42, 0 6px 15px #1d5bdc38;
+  color: white;
+}
+.daylight .actions .primary:hover { box-shadow: 0 8px 20px #1d5bdc4d; }
+.daylight .dots button::after { background: #8da6c8; }
+.daylight .dots button:is([aria-current],:hover)::after { background: #215aca; }
+
+/* Keep the rotating map visible at the rim and soften the area behind the copy. */
+.daylight :deep(.earth) {
+  background:
+    radial-gradient(ellipse at 33% 16%, #fff 0%, #ffffff52 30%, transparent 52%),
+    radial-gradient(closest-side, #ffffff 25%, #ebf7ff 68%, transparent 100%),
+    linear-gradient(135deg, #82dff9 5%, #a4d7ff 51%, #a9b2ff 93%);
+  box-shadow:
+    inset 0 0 0 1px #fff, inset 7px 4px 20px #ffffffba, inset -7px -18px 39px #4987e642,
+    0 0 0 1px #619eee59, -14px 0 60px #72d3fa40, 17px 22px 70px #698bea42;
+}
+.daylight :deep(.earth::after) {
+  background: radial-gradient(closest-side, #fffffffc 16%, #fbfdffeb 42%, #f7fbff80 62%, transparent 81%);
+  box-shadow: inset -4px -5px 9px #f7fbffba, inset 2px 2px 8px white;
+}
+.daylight :deep(.routes path) { stroke: #4776de; }
+.daylight :deep(.routes .glint) { stroke: #106aff; }
+.daylight :deep(.ring) { border-color: #377bcd50; }
+.daylight :deep(.ring-2) { border-color: #7855bf45; }
+.daylight :deep(.ring i) { background: linear-gradient(90deg, transparent, #659bff 83%, #3764ff); }
+.daylight :deep(.ring i::after) { background: #2763ee; box-shadow: 0 0 5px white, 0 0 12px 2px #4180ff91; }
+.daylight :deep(.wake) { border-color: #4295fe; }
+.daylight .hero :deep(.gpt) { --color: #008874; }
+.daylight .hero :deep(.claude) { --color: #dc6234; }
+.daylight .hero :deep(.kimi) { --color: #17233d; }
+.daylight .hero :deep(.gemini) { --color: #3f7ad7; }
+.daylight .hero :deep(.glm) { --color: #315ad6; }
+.daylight .hero :deep(.qwen) { --color: #7247ec; }
+.daylight .hero :deep(.deepseek) { --color: #3266ed; }
+.daylight .focus-model .glyph, .daylight :deep(.node .tile) {
+  background: linear-gradient(145deg, white 15%, #ffffffcb), color-mix(in srgb, var(--color) 28%, white);
+  box-shadow: inset 0 0 0 1px #ffffffec, 0 2px 4px #2b5bb315, 0 8px 18px #2561b323;
+  border-color: color-mix(in srgb, var(--color) 14%, white);
+}
+.daylight .glyph :deep(svg) { filter: none; }
+.daylight .focus-model:is(:hover,:focus-visible,[aria-pressed=true]) .glyph,
+.daylight :deep(.node:is(:hover,:focus-visible,.chosen) .tile) {
+  border-color: color-mix(in srgb, var(--color) 65%, white);
+  box-shadow: 0 6px 20px color-mix(in srgb, var(--color) 26%, transparent);
+}
+.daylight :deep(.node small) {
+  color: #173569;
+  background: #fffffff5;
+  padding: 2px 7px;
+  border-radius: 6px;
+  text-shadow: none;
+  box-shadow: 0 2px 9px #1735691c;
+}
 
 .daylight :deep(.backdrop .lit) { opacity: .22; }
 .daylight :deep(.backdrop::after) {

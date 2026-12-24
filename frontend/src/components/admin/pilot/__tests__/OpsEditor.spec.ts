@@ -1,12 +1,14 @@
 import { flushPromises, mount } from '@vue/test-utils'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import OpsEditor from '../OpsEditor.vue'
+import PilotSelect from '../PilotSelect.vue'
 import type { OpsKind } from '../OpsForm'
 
 const mocks = vi.hoisted(() => ({
   pilotGet:vi.fn(), pilotPost:vi.fn(), pilotPut:vi.fn(), pilotDelete:vi.fn()
 }))
 vi.mock('../api', () => mocks)
+vi.mock('vue-i18n', () => ({ useI18n: () => ({ t: (key: string) => key }) }))
 vi.mock('@/components/common/BaseDialog.vue', () => ({
   default: { template:'<div><slot/><slot name="footer"/></div>' }
 }))
@@ -20,6 +22,20 @@ beforeEach(() => {
 afterEach(() => vi.restoreAllMocks())
 
 describe('运营配置', () => {
+  it('账号类型使用自定义下拉，公网 HTTP 地址有明文风险提示', async () => {
+    const editor = open('account', undefined, false)
+    await flushPromises()
+    const service = editor.getComponent(PilotSelect)
+    expect(service.props('options').map(option => option.value)).toEqual(['sub2api', 'newapi'])
+    expect(service.props('modelValue')).toBe('sub2api')
+    service.vm.$emit('update:modelValue', 'newapi')
+    await editor.get('input[type=url]').setValue('http://192.0.2.10:8080')
+    expect(editor.text()).toContain('明文传输')
+    expect(editor.find('input[inputmode=numeric]').exists()).toBe(true)
+    await editor.get('input[type=url]').setValue('https://example.invalid')
+    expect(editor.text()).not.toContain('明文传输')
+    editor.unmount()
+  })
   it('隔离新增账号只提交设置，不允许填写真实密钥', async () => {
     const editor = open('account')
     await flushPromises()

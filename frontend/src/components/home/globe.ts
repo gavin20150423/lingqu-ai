@@ -34,6 +34,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
   const vertices = sampleEarth(compact)
   let pixels: ImageData
   let colors: Uint32Array
+  let daylightColors: Uint32Array
   let buffer: Uint32Array
 
   function resize(size: number, context: CanvasRenderingContext2D) {
@@ -42,17 +43,20 @@ export function createGlobe(canvas: HTMLCanvasElement) {
     buffer = new Uint32Array(pixels.data.buffer)
     // The gradient is stationary as the globe rotates under the light.
     colors = new Uint32Array(size * 2)
+    daylightColors = new Uint32Array(colors.length)
     for (let i = 0; i < colors.length; i++) {
       const t = Math.max(0, Math.min(1, (i / size - .14) / 1.22))
       colors[i] = Math.round(100 + 85 * t) | (Math.round(234 - 94 * t) << 8) | 0xff0000
+      daylightColors[i] = Math.round(9 + 75 * t) | (Math.round(138 - 57 * t) << 8) | 0xdb0000
     }
   }
 
-  return (angle: number, tilt: number) => {
+  return (angle: number, tilt: number, daylight: boolean) => {
     const width = canvas.clientWidth
     if (!width) return
     const size = Math.min(compact ? 960 : 1440, Math.round(width * Math.min(window.devicePixelRatio, 2)))
     if (!pixels || pixels.width !== size) resize(size, ctx)
+    const palette = daylight ? daylightColors : colors
     const radius = size / 2
     const cos = Math.cos(angle)
     const sin = Math.sin(angle)
@@ -71,7 +75,7 @@ export function createGlobe(canvas: HTMLCanvasElement) {
       const y = (1 + b * cosT - depth * sinT) * radius
       const half = diameter * (.32 + z * .23)
       const alpha = 255 * (.24 + (1 - z) * .68) * Math.min(1, z * 9)
-      const color = colors[Math.floor(x + y * .5)]
+      const color = palette[Math.floor(x + y * .5)]
       const left = Math.max(0, Math.floor(x - half))
       const right = Math.min(size, x + half)
       const bottom = Math.min(size, y + half)

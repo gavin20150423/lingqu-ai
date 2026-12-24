@@ -5,17 +5,18 @@
       <p v-if="loading" class="dp-empty" role="status">正在读取原配置…</p>
       <template v-else-if="ready">
         <p v-if="isolated" class="dp-note">隔离预览 · 仅写入本地预览库，使用示例凭据。请勿填写真实登录信息。</p>
-        <p v-else-if="kind === 'account' || kind === 'notifications'" class="dp-note">凭据和隐私字段留空时保留原值。新服务需使用服务器已授权的 HTTPS 地址。</p>
+        <p v-else-if="kind === 'notifications'" class="dp-note">凭据和隐私字段留空时保留原值。新服务需使用服务器已授权的 HTTPS 地址。</p>
+        <p v-else-if="kind === 'account'" class="dp-note">{{ id ? '凭据和隐私字段留空时保留原值。更换服务地址请新增账号。' : '支持已授权的 HTTPS 地址。内置调度开启外部查询后，也可通过 HTTP 直连公网 IP。' }}</p>
         <fieldset v-if="kind === 'account'" :disabled="saving">
           <legend>上游服务</legend>
           <div class="oe-grid">
             <label>账号名称<input v-model.trim="form.name" required maxlength="64" placeholder="便于识别的名称" /></label>
-            <label>服务类型<select v-model="form.type" :disabled="!!id">
-              <option value="sub2api">Sub2API</option><option value="newapi">New API</option><option value="futureapi">Future API</option>
-            </select></label>
+            <div class="oe-field">服务类型
+              <PilotSelect :model-value="String(form.type)" aria-label="服务类型" :options="serviceTypes" :disabled="!!id || saving" @update:model-value="form.type = $event" />
+            </div>
             <label>服务地址<input v-model.trim="form.base_url" type="url" :required="!id" :disabled="!!id" placeholder="https://example.com" /></label>
             <label v-if="form.type === 'newapi'">上游用户 ID<input v-model.trim="form.upstream_user_id" type="text" inputmode="numeric" pattern="[0-9]{1,19}" maxlength="19" required /></label>
-            <label v-if="form.type !== 'futureapi' && !isolated">{{ form.type === 'newapi' ? '用户访问令牌' : 'API 密钥' }}
+            <label v-if="!isolated">{{ form.type === 'newapi' ? '用户访问令牌' : 'API 密钥' }}
               <input v-model="form.key" type="password" autocomplete="new-password" :required="!id" :placeholder="id ? '留空保留原密钥' : '仅由服务端使用'" />
             </label>
             <template v-if="form.type !== 'newapi' && !isolated">
@@ -23,6 +24,9 @@
               <label>登录密码<input v-model="form.sub2api_password" type="password" autocomplete="new-password" :required="(!before.has_sub2api_password && needsLogin)" :placeholder="hint('sub2api_password')" /></label>
             </template>
             <label class="oe-check"><input v-model="form.enabled" type="checkbox" :disabled="!canSchedule && !before.enabled" />启用余额监控</label>
+            <p v-if="!isolated && /^http:\/\//i.test(String(form.base_url))" class="oe-risk oe-wide" role="status">
+              HTTP 直连仅支持公网 IP。凭据和余额数据会以明文传输，请确认目标和网络可信，优先使用 HTTPS。
+            </p>
           </div>
         </fieldset>
         <fieldset v-if="kind === 'account'" :disabled="saving">
@@ -30,13 +34,14 @@
           <div class="oe-grid">
             <label>余额折算汇率<input v-model.number="form.balance_exchange_rate" type="number" min="0.00000001" step="any" required /></label>
             <label>充值倍率<input v-model.number="form.recharge_multiplier" type="number" min="0.00000001" step="any" required /></label>
-            <label>低余额阈值<input v-model.number="form.threshold" type="number" min="0" step="any" required /></label>
+            <label>低余额阈值（折算后）<input v-model.number="form.threshold" type="number" min="0" step="any" required /></label>
             <label>告警冷却时间（小时）<input v-model.number="form.alert_cooldown_hours" type="number" min="1" max="8760" required /></label>
             <label class="oe-check"><input v-model="form.alert_enabled" type="checkbox" />低余额告警</label>
-            <label v-if="form.type !== 'futureapi'" class="oe-check"><input v-model="form.cost_sync_enabled" type="checkbox" :disabled="!canSchedule && !before.cost_sync_enabled" />参与成本核对</label>
-            <label v-if="form.type !== 'futureapi'" class="oe-check"><input v-model="form.cost_sync_locked" type="checkbox" />锁定成本同步</label>
+            <label class="oe-check"><input v-model="form.cost_sync_enabled" type="checkbox" :disabled="!canSchedule && !before.cost_sync_enabled" />参与成本核对</label>
+            <label class="oe-check"><input v-model="form.cost_sync_locked" type="checkbox" />锁定成本同步</label>
           </div>
           <small>折算余额 = 原始余额 ÷ 汇率。充值倍率用于计算采购成本候选，实际价格由价格中心确认。</small>
+          <small v-if="form.alert_enabled && !Number(form.threshold)" class="oe-risk" role="status">当前阈值为 0，低余额告警不会触发。请设置大于 0 的值。</small>
         </fieldset>
         <details v-if="kind === 'account'" class="oe-extra">
           <summary>联系方式与对账标识</summary>
@@ -44,9 +49,9 @@
             <div class="oe-grid">
               <label>充值链接<input v-model.trim="form.recharge_url" type="url" :placeholder="hint('recharge_url')" /></label>
               <label>对账标识<input v-model.trim="form.billing_identity" :placeholder="hint('billing_identity')" /></label>
-              <label>联系渠道<select v-model="form.contact_channel">
-                <option value="">未选择</option><option value="wechat">微信</option><option value="qq">QQ</option><option value="telegram">Telegram</option>
-              </select></label>
+              <div class="oe-field">联系渠道
+                <PilotSelect :model-value="String(form.contact_channel || '')" aria-label="联系渠道" :options="contactMethods" :disabled="saving" @update:model-value="form.contact_channel = $event" />
+              </div>
               <label>联系方式<input v-model.trim="form.contact_info" :placeholder="hint('contact_info')" /></label>
               <label class="oe-wide">备注<input v-model.trim="form.remark" :placeholder="hint('remark')" /></label>
             </div>
@@ -140,6 +145,7 @@ import BaseDialog from '@/components/common/BaseDialog.vue'
 import { pilotDelete, pilotGet, pilotPost, pilotPut } from './api'
 import { usePilotAction } from './usePilotAction'
 import { opsMessage, type OpsForm, type OpsKind } from './OpsForm'
+import PilotSelect from './PilotSelect.vue'
 import './Dispatch.css'
 
 const props = defineProps<{
@@ -149,6 +155,16 @@ const props = defineProps<{
   probeAllowed?: boolean
 }>()
 const emit = defineEmits<{close: []; saved: [notice: string]}>()
+const serviceTypes = [
+  { value: 'sub2api', label: 'Sub2API' },
+  { value: 'newapi', label: 'New API' }
+]
+const contactMethods = [
+  { value: '', label: '未选择' },
+  { value: 'wechat', label: '微信' },
+  { value: 'qq', label: 'QQ' },
+  { value: 'telegram', label: 'Telegram' }
+]
 const labels = {
   account: props.id ? '编辑上游账号' : '新增上游账号', schedule: '余额自动刷新', notifications: '通知渠道设置',
   runtime: '调度与探测设置'
@@ -167,7 +183,7 @@ const loading = ref(true)
 const ready = ref(false)
 const saving = ref(false)
 const error = ref('')
-const needsLogin = computed(() => form.value.type === 'futureapi' || (form.value.type === 'sub2api' && !!form.value.cost_sync_enabled))
+const needsLogin = computed(() => form.value.type === 'sub2api' && !!form.value.cost_sync_enabled)
 function hint(key: string) { return before.value['has_' + key] ? '已设置 · 留空保留' : '未设置' }
 const adding = props.kind === 'account' && !props.id
 const dirty = computed(() => Object.keys(form.value).some(k => form.value[k] !== before.value[k]))
@@ -223,7 +239,6 @@ async function submit(){
     if (k.startsWith('has_') || (v === '' && !['contact_channel','bark_group'].includes(k))) continue
     if (props.kind === 'account' && form.value.type !== 'newapi' && k === 'upstream_user_id') continue
     if (props.kind === 'account' && form.value.type === 'newapi' && k.startsWith('sub2api_')) continue
-    if (props.kind === 'account' && form.value.type === 'futureapi' && ['key','cost_sync_enabled','cost_sync_locked'].includes(k)) continue
     patch[k] = v
   }
   if (!Object.keys(patch).length) {error.value = '没有需要保存的修改。';return}
@@ -247,7 +262,8 @@ void load()
 .oe-extra summary{cursor:pointer;color:var(--adm-accent)}
 .oe-extra fieldset{margin-top:10px}
 .oe-grid{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:12px 16px}
-.ops-editor label{display:grid;gap:6px;min-width:0;font-size:12px}
+.ops-editor label,.ops-editor .oe-field{display:grid;gap:6px;min-width:0;font-size:12px}
+.oe-risk{color:var(--dp-orange);background:color-mix(in srgb,var(--dp-orange) 8%, transparent);border-radius:6px;padding:8px 12px;font-size:12px}
 .ops-editor label.oe-check{display:flex;align-items:center;gap:8px;min-height:34px;align-self:end}
 .ops-editor fieldset>label+label,.ops-editor fieldset>small{margin-top:9px}
 .oe-wide{grid-column:1/-1}

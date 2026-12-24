@@ -1,6 +1,6 @@
 <template>
   <section class="ops-workspace" :aria-label="titles[tab]">
-    <header class="op-bar">
+    <header v-if="tab !== 'balances'" class="op-bar">
       <template v-if="tab === 'profit'">
         <label for="op-business-day">统计日期</label>
         <input id="op-business-day" v-model="date" type="date" :max="today" @change="ensureDate" />
@@ -18,7 +18,7 @@
       </button>
     </header>
     <OpsProfitPanel v-if="tab === 'profit'" :key="key" :date="date" :reports-allowed="reportsAllowed" @date="date = $event" />
-    <OpsBalancePanel v-else-if="tab === 'balances'" :key="key" :probe-allowed="probeAllowed" :manage="manage" :isolated="isolated" />
+    <OpsBalancePanel v-else-if="tab === 'balances'" :key="key" :probe-allowed="probeAllowed" :manage="manage" :isolated="isolated" :preview="preview" />
     <OpsPricePanel v-else-if="tab === 'costs' || tab === 'video'" :key="key" :tab="tab" :manage="manage" :isolated="isolated" :probe-allowed="probeAllowed" />
     <OpsSystemPanel v-else :key="key" :tab="tab" :manage="manage" :isolated="isolated" :probe-allowed="probeAllowed" />
   </section>
@@ -32,7 +32,7 @@ import OpsPricePanel from './OpsPricePanel.vue'
 import OpsProfitPanel from './OpsProfitPanel.vue'
 import OpsSystemPanel from './OpsSystemPanel.vue'
 
-const props = defineProps<{ tab: string; writable: boolean; probeAllowed: boolean; reportsAllowed?: boolean; manage?: boolean; isolated?: boolean }>()
+const props = defineProps<{ tab: string; writable: boolean; probeAllowed: boolean; reportsAllowed?: boolean; manage?: boolean; isolated?: boolean; preview?: boolean }>()
 const titles: Record<string, string> = {
   balances: '上游余额', costs: '上游成本追踪', video: '视频规格报价', profit: '经营分析',
   alerts: '推送与告警', diagnostics: '调度运行状况'
@@ -40,7 +40,7 @@ const titles: Record<string, string> = {
 const today = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Shanghai' }).format(new Date())
 const date = ref(today)
 const revision = ref(0)
-const key = computed(() => [props.tab, revision.value, props.tab === 'profit' ? date.value : ''].join(':'))
+const key = computed(() => [props.tab, revision.value, props.tab === 'profit' ? date.value : '', props.preview, props.isolated].join(':'))
 const refreshing = ref(false)
 let delay: ReturnType<typeof setTimeout>
 function refresh() {

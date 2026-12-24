@@ -32,7 +32,7 @@ export function createDust(canvas: HTMLCanvasElement) {
     ctx.setTransform(dpr, 0, 0, dpr, 0, 0)
     last = 0
   }
-  function draw(angle: number, tilt: number, r: number, px: number, py: number, moving: boolean) {
+  function draw(angle: number, tilt: number, r: number, px: number, py: number, moving: boolean, daylight: boolean) {
     if (!ctx) return
     const now = performance.now()
     const elapsed = (now - wake) / 970
@@ -42,6 +42,8 @@ export function createDust(canvas: HTMLCanvasElement) {
     const sinT = Math.sin(tilt), cosT = Math.cos(tilt)
     ctx.clearRect(0, 0, width, height)
     ctx.lineCap = 'round'
+    const primary = daylight ? '#588de6' : '#baedff'
+    const secondary = daylight ? '#9171ed' : '#bbafff'
     dots.forEach((p, i) => {
       const depth = p.z * cos - p.x * sin
       const z = depth * cosT + p.y * sinT
@@ -64,7 +66,7 @@ export function createDust(canvas: HTMLCanvasElement) {
       const alpha = (.34 + .13 * z + glow + push * .65) * Math.min(1, Math.max(0, (u*u + v*v - .78) * 4))
       if (alpha > 0 && y > 0 && y < height) {
         ctx.globalAlpha = Math.min(1, alpha)
-        ctx.strokeStyle = i % 4 ? '#baedff' : '#bbafff'
+        ctx.strokeStyle = i % 4 ? primary : secondary
         ctx.lineWidth = .7 + (i % 5) * .25 + glow
         ctx.beginPath()
         ctx.moveTo(x, y)

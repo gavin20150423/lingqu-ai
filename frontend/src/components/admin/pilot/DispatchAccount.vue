@@ -5,8 +5,8 @@
         <span>{{ row.group.name }} · {{ row.providerLabel || row.provider }}</span>
         <span class="dp-push"><i class="dp-dot" :data-state="grade(row, now)"></i>{{ healthReason(row, now) }}</span>
       </div>
-      <div class="dp-bar">
-        <button v-for="item in tabs" :key="item.id" type="button" class="dp-btn"
+      <div v-if="!preview" class="dp-bar">
+        <button v-for="item in tabs" type="button" :key="item.id" class="dp-btn"
           :aria-pressed="section === item.id" @click="section = item.id">{{ item.label }}</button>
       </div>
       <template v-if="section === 'health'">
@@ -30,7 +30,7 @@
             <span class="dp-push">{{ err.count30m }} 次 · {{ time(err.lastSeenAt) }}</span>
           </div>
         </div>
-        <details class="dp-block" @toggle="readCache">
+        <details v-if="!preview" class="dp-block" @toggle="readCache">
           <summary>近 24 小时缓存读写</summary>
           <div v-if="cache" class="dp-bar">
             <span>读取 {{ cache.readTokens24h.toLocaleString() }} Token</span>
@@ -39,24 +39,17 @@
           </div>
           <p v-else class="dp-note">{{ cacheHint }}</p>
         </details>
+        <p v-if="preview" class="dp-note">本地演示 · 数据仅用于查看状态和统计布局。</p>
         <div class="dp-block">
           <div class="dp-bar">
-            <strong>探测历史</strong>
+            <strong>探测历史 · 24h</strong>
             <span class="dp-note">{{ row.probeModel || row.model }}</span>
-            <button v-if="probeAllowed" class="dp-btn dp-push" type="button" :disabled="busy || dirty" @click="probe">{{ busy ? '检测中…' : '手动探测' }}</button>
+            <button v-if="probeAllowed" class="dp-btn dp-push" type="button" :disabled="busy || dirty || probing || !!probeBlock"
+              :title="probeBlock || '将调用上游，可能产生费用'" @click="emit('probe')">{{ probing ? '探测中…' : '手动探测' }}</button>
           </div>
-          <p v-if="!timeline" class="dp-note">{{ timelineHint }}</p>
-          <template v-else>
-            <div v-if="timeline.usageTimeline?.length" class="dp-bar">
-              <span>真实请求</span>
-              <div class="dp-track"><i v-for="(point, i) in timeline.usageTimeline" :key="i" :data-state="point.status"
-                :title="time(point.checkedAt) + ' · ' + (statusLabels[point.status] || point.status) + ' · ' + ms(point.ttftMs)"></i></div>
-            </div>
-            <div v-if="timeline.probeTimeline?.length" class="dp-bar">
-              <span>主动探测</span>
-              <div class="dp-track"><i v-for="(point, i) in timeline.probeTimeline" :key="i" :data-state="point.status"
-                :title="time(point.checkedAt) + ' · ' + (statusLabels[point.status] || point.status) + ' · ' + ms(point.pingMs)"></i></div>
-            </div>
+          <span v-if="result" class="dp-result" :class="{ failed: !result.success }" role="status">{{ result.label }}</span>
+          <DispatchHistory expanded :timeline="timeline" @retry="emit('retry')" />
+          <template v-if="timeline && timeline.loaded !== false">
             <div class="dp-bar" v-for="(log, index) in timeline.probeLogs?.slice(0, 10)" :key="index">
               <span><i class="dp-dot" :data-state="log.status"></i>{{ statusLabels[log.status] || log.status }}</span>
               <span>{{ log.model }}</span><span>{{ ms(log.latencyMs) }}</span><span class="dp-push dp-note">{{ time(log.time) }}</span>
@@ -101,18 +94,20 @@
 <script setup lang="ts">
 import { computed, ref, watch } from 'vue'
 import BaseDialog from '@/components/common/BaseDialog.vue'
-import { pilotGet, pilotPost, pilotPut } from './api'
+import { pilotGet, pilotPut } from './api'
+import DispatchHistory from './DispatchHistory.vue'
 import { usePilotAction } from './usePilotAction'
 import { type AccountConfig, type Channel, type Timeline, accountKeys, changes, configPatch, grade, healthReason,
   ms, scoreLabels, statusLabels, time } from './DispatchData'
 
-const props = defineProps<{ row: Channel, writable: boolean, probeAllowed: boolean }>()
-const emit = defineEmits<{ close: [], saved: [] }>()
+const props = defineProps<{
+  row: Channel, writable: boolean, probeAllowed: boolean, preview?: boolean, timeline?: Timeline,
+  probeBlock: string, probing: boolean, result?: { success: boolean, label: string }
+}>()
+const emit = defineEmits<{ close: [], saved: [], probe: [], retry: [] }>()
 const runAction = usePilotAction()
 const tabs = [{ id: 'health', label: '健康与探测' }, { id: 'config', label: '账号设置' }]
 const section = ref('health')
-const timeline = ref<Timeline>()
-const timelineHint = ref('')
 const cache = ref<{ readTokens24h: number, creationTokens24h: number, hitRate24h?: number }>()
 const cacheHint = ref('')
 const now = Date.now()
@@ -148,14 +143,6 @@ async function config() {
     readingConfig = false
   }
 }
-async function history() {
-  timelineHint.value = '正在读取历史…'
-  try {
-    const data = await pilotGet<{channels: Timeline[]}>('dashboard/groups/' + encodeURIComponent(props.row.group.id) + '/timelines')
-    timeline.value = data.channels?.find(c => c.accountId === props.row.id)
-    timelineHint.value = '暂无探测明细'
-  } catch { timelineHint.value = '探测历史读取失败。' }
-}
 async function readCache(event: Event) {
   if (!(event.target as HTMLDetailsElement).open || cache.value) return
   cacheHint.value = '正在读取缓存指标…'
@@ -165,8 +152,8 @@ async function readCache(event: Event) {
   } catch { cacheHint.value = '暂无缓存指标。' }
 }
 watch(section, current => {
+  if (props.preview) return
   if (current === 'config' && !draft.value && !readingConfig) void config()
-  if (current === 'health' && !timeline.value) void history()
 }, { immediate: true })
 async function save() {
   if (busy.value || !before.value || !draft.value || !editable.value) return
@@ -184,23 +171,6 @@ async function save() {
   } catch (e) {
     if ((e as { code?: string })?.code === 'STEP_UP_CANCELLED') return
     error.value = '保存失败，请核对账号权限和配置版本。'
-  } finally { busy.value = false }
-}
-async function probe() {
-  if (!props.probeAllowed || busy.value || dirty.value) return
-  if (!window.confirm('手动探测会更新账号健康状态并可能产生费用，确定继续？')) return
-  busy.value = true
-  message.value = error.value = ''
-  try {
-    const response = await runAction(() => pilotPost<{success: boolean, latencyMs?: number, errorMessage?: string}>(
-      path + '/probe', {}))
-    if (!response.success) error.value = response.errorMessage || '检测失败'
-    else message.value = '检测成功 · ' + ms(response.latencyMs)
-    emit('saved')
-    await history()
-  } catch (e) {
-    if ((e as { code?: string })?.code === 'STEP_UP_CANCELLED') return
-    error.value = '本次检测未获得结果，请检查连接。'
   } finally { busy.value = false }
 }
 </script>

@@ -108,7 +108,7 @@
       </svg>
 
       <section class="hero" :inert="showing" :aria-hidden="showing" :aria-label="siteName">
-        <ModelOrbit ref="planet" :running="running && !showing" :models="models" :selected="selected"
+        <ModelOrbit ref="planet" :running="running && !showing" :daylight="!isDark" :models="models" :selected="selected"
                     @select="choose" @hold="holding = $event" @enter="enter" />
         <div ref="sides" class="side-pair">
           <button v-for="(item, side) in pair" :key="side" type="button" class="focus-model"

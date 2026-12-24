@@ -10,8 +10,9 @@
     </div>
     <aside v-else-if="status.isolated" class="pilot-hint preview">
       <Icon name="shield" size="sm" />
-      <b>{{ status.embedded ? '内置引擎 · 隔离预览' : '隔离预览' }}</b>
+      <b>{{ preview ? '本地演示' : status.embedded ? '内置引擎 · 隔离预览' : '隔离预览' }}</b>
       <span>{{ hint }}</span>
+      <button v-if="preview" type="button" @click="exitPreview">退出演示</button>
     </aside>
     <aside v-else-if="!status.writable" class="pilot-hint">
       <Icon name="lock" size="sm" /> 只读连接 · 保留现有调度与计费
@@ -21,17 +22,18 @@
         <PilotMembership v-if="status?.embedded" :enabled="!!status.membership" :isolated="!!status.isolated" />
         <div v-else class="pilot-hint">当前连接为独立调度服务，请在原服务管理分组及账号归属。</div>
       </template>
-      <DispatchPanel v-else-if="['overview','policy','records','health'].includes(tab)" ref="dispatch"
+      <DispatchPanel v-else-if="['overview','policy','records','health'].includes(tab)" ref="dispatch" :preview="preview" :key="String(preview)"
         :tab="tab" :writable="!!status?.writable" :manage="!!status?.manage" :probe-allowed="!!status?.probeAllowed"
         :isolated="!!status?.isolated" :embedded="!!status?.embedded" />
-      <OperationsPanel v-else :key="tab" :tab="tab" :writable="!!status?.writable" :probe-allowed="!!status?.probeAllowed"
+      <OperationsPanel v-else :key="tab + preview" :preview="preview" :tab="tab" :writable="!!status?.writable" :probe-allowed="!!status?.probeAllowed"
         :reports-allowed="!!status?.reportsAllowed" :manage="!!status?.manage" :isolated="!!status?.isolated" />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-import { computed, defineAsyncComponent, onUnmounted, provide, ref, watch } from 'vue'
+import { computed, defineAsyncComponent, inject, onUnmounted, provide, ref, watch } from 'vue'
+import { routerKey } from 'vue-router'
 import TotpStepUpDialog from '@/components/auth/TotpStepUpDialog.vue'
 import { useStepUp } from '@/composables/useStepUp'
 import { pilotAction } from './usePilotAction'
@@ -48,8 +50,17 @@ onUnmounted(stepUp.onCancel)
 const tasks = ref<{ canLeave: () => boolean }>()
 const dispatch = ref<{ canLeave?: () => boolean }>()
 const status = ref<PilotStatus>()
+const router = inject(routerKey, null)
+function exitPreview() {
+  if (router) void router.replace({ query: { ...router.currentRoute.value.query, preview: undefined } })
+}
+const preview = computed(() => import.meta.env.DEV && status.value?.isolated === true &&
+  ['overview', 'balances'].includes(props.tab) && router?.currentRoute.value.query.preview === '1')
 const loading = ref(true)
 const hint = computed(() => {
+  if (preview.value) return props.tab === 'balances'
+    ? '使用模拟数据，查询不发送真实请求。点击「北辰网关」的查询余额可查看失败提醒。'
+    : '以下为模拟账号与请求，筛选和查看详情不会改变实际调度。'
   switch (props.tab) {
     case 'records': return 'local-demo 开头的请求为本地模拟记录，未向上游发送或扣费。'
     case 'profit': return '站内用量来自本地账本，未连接外部上游。'
@@ -78,4 +89,9 @@ watch(() => props.tab === 'tasks', isTasks => {
 .pilot-hint span{flex:1;min-width:min(100%,240px)}
 .pilot-hint b,.pilot-hint button,.pilot-hint.preview :deep(svg){color:var(--adm-accent)}
 .pilot-hint.preview{background:color-mix(in srgb,var(--adm-accent) 5%,var(--adm-surface))}
+@media(max-width:580px){
+  .pilot-hint.preview{display:grid;grid-template-columns:auto 1fr auto}
+  .pilot-hint.preview span{grid-column:1/-1;grid-row:2;min-width:0}
+  .pilot-hint.preview button{grid-row:1;grid-column:3}
+}
 </style>

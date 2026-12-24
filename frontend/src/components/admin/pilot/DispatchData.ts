@@ -7,11 +7,19 @@ export interface Group {
   preferredChannelId?: string
 }
 
+export interface TimelinePoint {
+  status: string
+  checkedAt: string
+  ttftMs?: number | null
+  pingMs?: number | null
+}
+
 export interface Timeline {
   accountId: string
+  loaded?: boolean
   probeLogs?: { time: string, status: string, model: string, latencyMs?: number, message?: string }[]
-  usageTimeline?: { status: string, checkedAt: string, ttftMs?: number }[]
-  probeTimeline?: { status: string, checkedAt: string, pingMs?: number }[]
+  usageTimeline?: TimelinePoint[]
+  probeTimeline?: TimelinePoint[]
 }
 
 export interface Channel {
@@ -98,8 +106,8 @@ export function time(value?: string | number) {
   })
 }
 
-export const healthLabels: Record<string, string> = {
-  healthy: '健康', degraded: '降级', unhealthy: '待恢复', paused: '暂停', unknown: '待检测'
+export const healthLabels = {
+  healthy: '健康', degraded: '降级', unhealthy: '待恢复', unknown: '待检测', paused: '暂停'
 }
 export const statusLabels: Record<string, string> = {
   healthy: '正常', degraded: '慢响应', failed: '失败', cooldown: '冷却中', idle: '无样本'
@@ -125,11 +133,13 @@ export function grade(row: Channel, now: number) {
   if (row.accountStatus === 'error') return 'unhealthy'
   if (!row.enabled) return 'paused'
   if (row.healthDataAvailable === false) return 'unknown'
-  return Object.prototype.hasOwnProperty.call(healthLabels, row.dispatchHealthGrade) ? row.dispatchHealthGrade : 'unknown'
+  return Object.prototype.hasOwnProperty.call(healthLabels, row.dispatchHealthGrade)
+    ? row.dispatchHealthGrade as keyof typeof healthLabels : 'unknown'
 }
 export function healthReason(row: Channel, now: number) {
   if ((row.quotaSuspendedUntilMs || 0) > now) return '配额挂起至 ' + time(row.quotaSuspendedUntilMs)
   if (row.schedulable === false) return '账号已暂停调度'
+  if (row.accountStatus === 'disabled' || (!row.enabled && row.accountStatus !== 'error')) return '账号已停用'
   return row.dispatchHealthReasons?.join(' · ') || row.dispatchHealthText || healthLabels[grade(row, now)]
 }
 export function success(row: Channel) {
