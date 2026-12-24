@@ -27,23 +27,25 @@ type Config struct {
 	Dispatch        bool
 	Background      bool
 	ManualChecks    bool
+	ManualBalance   *httpapi.ManualBalancePolicy
 	UpstreamReports bool
 	AllowMembership bool
 	Retention       bool
 }
 
 type Engine struct {
-	ctx        context.Context
-	cancel     context.CancelFunc
-	snapshot   *pilotsync.SnapshotCache
-	server     *httpapi.Server
-	handler    http.Handler
-	workers    sync.WaitGroup
-	active     sync.RWMutex
-	once       sync.Once
-	sink       *pilotsync.BatchedEventSink
-	cancelSink context.CancelFunc
-	tasks      *taskCenter
+	ctx           context.Context
+	cancel        context.CancelFunc
+	snapshot      *pilotsync.SnapshotCache
+	server        *httpapi.Server
+	handler       http.Handler
+	workers       sync.WaitGroup
+	active        sync.RWMutex
+	once          sync.Once
+	sink          *pilotsync.BatchedEventSink
+	cancelSink    context.CancelFunc
+	tasks         *taskCenter
+	manualBalance *httpapi.ManualBalancePolicy
 }
 
 // Start requires an initialized database and an explicit admin credential.
@@ -72,7 +74,7 @@ func Start(ctx context.Context, cfg Config) (*Engine, error) {
 		store.ObservationsOnly()
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	e := &Engine{ctx: ctx, cancel: cancel, snapshot: cache}
+	e := &Engine{ctx: ctx, cancel: cancel, snapshot: cache, manualBalance: cfg.ManualBalance}
 	serverConfig := httpapi.ServerConfig{
 		Runtime:              runtime.NewMemoryStore(runtime.WithEmbeddedLeases()),
 		AdminToken:           legacy.AdminToken,

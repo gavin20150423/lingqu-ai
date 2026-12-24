@@ -3,10 +3,14 @@
 package admin
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -122,6 +126,59 @@ func TestPilotOperations(t *testing.T) {
 	t.Setenv("SUBPILOT_OPERATIONS_HOSTS", "another.example")
 	call("POST", "channel-balances/accounts/:id/refresh", map[string]any{}, 403)
 	require.Empty(t, writes)
+	p.local = &pilotLocal{}
+	p.balancePins = map[string]string{"9": fmt.Sprintf("%x", sha256.Sum256([]byte("https://a.example/private")))}
+	call("POST", "channel-balances/accounts/:id/refresh", map[string]any{}, 200)
+	require.Equal(t, "channel-balances/accounts/9/refresh", command().path)
+	p.balancePins = nil
+	call("POST", "channel-balances/accounts/:id/refresh", map[string]any{}, 403)
+	require.Empty(t, writes)
+}
+
+func TestManualBalancePinsReadIndependentFile(t *testing.T) {
+	file := filepath.Join(t.TempDir(), "pilot.json")
+	t.Setenv("SUBPILOT_ADMIN_CONFIG", file)
+	require.Nil(t, readManualBalancePins())
+	require.NoError(t, os.WriteFile(file+".balance-pins", []byte(`{"4":"ok","bad":1}`), 0600))
+	require.Nil(t, readManualBalancePins())
+	require.NoError(t, os.WriteFile(file+".balance-pins", []byte(`{"4":"ok"}`), 0600))
+	require.Equal(t, map[string]string{"4": "ok"}, readManualBalancePins())
+}
+
+func TestManualBalancePinsDoNotAuthorizeConfigurationOrNewTargets(t *testing.T) {
+	t.Setenv("SUBPILOT_OPERATIONS_HOSTS", "")
+	const address = "https://source.example/one"
+	const webhook = "https://notify.example/webhook?k=fixture"
+	hash := func(s string) string { return fmt.Sprintf("%x", sha256.Sum256([]byte(s))) }
+	p := &PilotAdmin{local: &pilotLocal{}, checks: true, balancePins: map[string]string{
+		"7": hash(address), "8": hash("http://legacy.example:8080"), "dingtalk_webhook": hash(webhook),
+	}}
+	policy := p.manualBalancePolicy()
+	require.True(t, policy.AllowAccount(7, address))
+	require.False(t, policy.AllowAccount(7, address+"/other"))
+	require.False(t, policy.AllowAccount(8, address))
+	require.False(t, policy.AllowAccount(8, "http://legacy.example:8080"))
+	require.False(t, p.validOpsURL(address, false))
+	require.False(t, p.validOpsURL(webhook, true))
+	settings := map[string]any{"dingtalk_enabled": true, "dingtalk_webhook": webhook}
+	require.True(t, p.balanceAlertsAllowed(settings, true))
+	require.False(t, p.validAlertHosts(settings))
+	settings["dingtalk_webhook"] = webhook + "x"
+	require.False(t, p.balanceAlertsAllowed(settings, true))
+	rows := []any{
+		map[string]any{"id": json.Number("7"), "base_url": address, "enabled": true},
+		map[string]any{"id": json.Number("8"), "base_url": "http://legacy.example:8080", "enabled": true},
+	}
+	check := func(items []any, manual, batch bool) bool {
+		c, _ := gin.CreateTestContext(httptest.NewRecorder())
+		return p.balanceDestinationsAllowed(c, items, manual, batch)
+	}
+	require.True(t, check(rows, true, true))
+	require.False(t, check(rows, false, true))
+	require.False(t, check(rows[1:], true, true))
+	require.False(t, check(rows[1:], true, false))
+	p.checks = false
+	require.False(t, policy.AllowAccount(7, address))
 }
 
 func TestPilotOperationsURL(t *testing.T) {

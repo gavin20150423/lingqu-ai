@@ -158,7 +158,7 @@ func (p *PilotAdmin) ChangeTask(c *gin.Context) {
 				pilotFailure(c)
 				return
 			}
-			if !p.opsDestinationsAllowed(c, rows) {
+			if !p.balanceDestinationsAllowed(c, rows, cmd.Action == "run", true) {
 				return
 			}
 		}

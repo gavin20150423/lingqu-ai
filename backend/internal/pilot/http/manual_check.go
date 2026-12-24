@@ -10,6 +10,19 @@ import (
 // synchronous admin operations. Standalone handlers use the same worker.
 type ManualCheckFunc func(context.Context, string, int64) (CheckResult, error)
 
+// Recheck destinations after fetching the current row. A manual task may run
+// after its admin request finishes. Scheduled checks do not use this context.
+type ManualBalancePolicy struct {
+	AllowAccount func(int64, string) bool
+	AllowAlerts  func(NotificationConfigDTO) bool
+}
+
+type manualBalanceKey struct{}
+
+func WithManualBalancePolicy(ctx context.Context, policy *ManualBalancePolicy) context.Context {
+	return context.WithValue(ctx, manualBalanceKey{}, policy)
+}
+
 type CheckResult struct {
 	Checked  int
 	Balances []ChannelBalanceRefreshResultDTO
@@ -60,6 +73,9 @@ func (s *Server) RunCheck(ctx context.Context, id string, balanceID int64) (Chec
 			}
 			result.Checked = 1
 			result.Balances = []ChannelBalanceRefreshResultDTO{s.refreshChannelBalanceAccountContext(ctx, account)}
+			if result.Balances[0].Skipped {
+				return result, errors.New("balance destination changed")
+			}
 			return result, nil
 		}
 		view, err := s.adminStore.ChannelBalanceOverview(ctx)

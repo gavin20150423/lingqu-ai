@@ -228,6 +228,10 @@ func (s *Server) handleRefreshAllChannelBalanceAccounts(w http.ResponseWriter, r
 }
 
 func (s *Server) refreshChannelBalanceAccountContext(ctx context.Context, account ChannelBalanceAccountDTO) ChannelBalanceRefreshResultDTO {
+	if p, ok := ctx.Value(manualBalanceKey{}).(*ManualBalancePolicy); ok &&
+		(p == nil || p.AllowAccount == nil || !p.AllowAccount(account.ID, account.BaseURL)) {
+		return ChannelBalanceRefreshResultDTO{ID: account.ID, Skipped: true}
+	}
 	balance, unit, err := queryChannelBalanceAccount(ctx, account)
 	if err != nil {
 		return ChannelBalanceRefreshResultDTO{ID: account.ID, Success: false, Message: err.Error()}

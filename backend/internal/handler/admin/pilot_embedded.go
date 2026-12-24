@@ -3,6 +3,7 @@ package admin
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"log"
 	"net/http"
@@ -16,6 +17,7 @@ import (
 	"github.com/Wei-Shaw/sub2api/internal/config"
 	legacycfg "github.com/Wei-Shaw/sub2api/internal/pilot/config"
 	"github.com/Wei-Shaw/sub2api/internal/pilot/engine"
+	httpapi "github.com/Wei-Shaw/sub2api/internal/pilot/http"
 	"github.com/Wei-Shaw/sub2api/internal/pilot/storage"
 	"github.com/Wei-Shaw/sub2api/internal/pilot/transport"
 	"github.com/Wei-Shaw/sub2api/internal/service"
@@ -190,6 +192,21 @@ func supervisePilot(slot *atomic.Pointer[PilotAdmin], interval time.Duration, op
 	return func() { cancel(); <-done }
 }
 
+// Keep optional operator grants separate from the engine's required settings.
+// An unreadable or invalid migration file cannot alter gateway ownership.
+func readManualBalancePins() map[string]string {
+	b, err := os.ReadFile(pilotConfigPath() + ".balance-pins")
+	if errors.Is(err, os.ErrNotExist) {
+		return nil
+	}
+	var pins map[string]string
+	if err != nil || json.Unmarshal(b, &pins) != nil {
+		log.Print("pilot: manual balance pins unavailable")
+		return nil
+	}
+	return pins
+}
+
 func openEmbeddedPilot(parent context.Context, host *config.Config, cfg pilotSettings, token string, router http.Handler) (p *PilotAdmin, err error) {
 	preview := cfg.Mode == "preview"
 	policy := cfg.Mode == "policy"
@@ -279,9 +296,17 @@ func openEmbeddedPilot(parent context.Context, host *config.Config, cfg pilotSet
 	p.membership = preview || (p.manage && cfg.AllowMembership)
 	p.checks = policy && cfg.ManualChecks
 	p.reports = cfg.UpstreamReports
+	var manual *httpapi.ManualBalancePolicy
+	if p.checks {
+		p.balancePins = readManualBalancePins()
+		if len(p.balancePins) > 0 {
+			manual = p.manualBalancePolicy()
+		}
+	}
 	l.instance, err = engine.Start(ctx, engine.Config{DB: l.db, NewAPIDB: l.other, Legacy: legacy, Isolated: preview,
-		LocalProbe: localProbeTransport(host, cfg, legacy, router),
-		Dispatch:   preview || cfg.GatewayDispatch, Background: cfg.Background, ManualChecks: p.checks, UpstreamReports: p.reports, AllowMembership: p.membership, Retention: cfg.Retention})
+		ManualBalance: manual,
+		LocalProbe:    localProbeTransport(host, cfg, legacy, router),
+		Dispatch:      preview || cfg.GatewayDispatch, Background: cfg.Background, ManualChecks: p.checks, UpstreamReports: p.reports, AllowMembership: p.membership, Retention: cfg.Retention})
 	if err != nil {
 		return nil, errors.New("initial snapshot or engine unavailable")
 	}

@@ -1,7 +1,9 @@
 package admin
 
 import (
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/mail"
 	"net/url"
@@ -10,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 
+	httpapi "github.com/Wei-Shaw/sub2api/internal/pilot/http"
 	"github.com/Wei-Shaw/sub2api/internal/pkg/response"
 	"github.com/gin-gonic/gin"
 )
@@ -55,6 +58,12 @@ func pilotHostAllowed(host string) bool {
 }
 
 func (p *PilotAdmin) validOpsURL(raw string, webhook bool) bool {
+	return p.validPinnedURL(raw, webhook, "")
+}
+
+// Pins are scoped to a stored balance account or its alert, never to arbitrary
+// hostnames. Only manual checks on the embedded server consult them.
+func (p *PilotAdmin) validPinnedURL(raw string, webhook bool, pin string) bool {
 	u, err := url.Parse(raw)
 	if err != nil || u.Scheme != "https" || u.Hostname() == "" || u.Fragment != "" || u.User != nil || (!webhook && (u.RawQuery != "" || u.ForceQuery)) {
 		return false
@@ -62,7 +71,24 @@ func (p *PilotAdmin) validOpsURL(raw string, webhook bool) bool {
 	if u.Port() != "" && u.Port() != "443" {
 		return false
 	}
-	return p.isolated || pilotHostAllowed(u.Hostname())
+	return p.isolated || pilotHostAllowed(u.Hostname()) ||
+		(pin != "" && p.local != nil && p.checks && p.balancePins[pin] == fmt.Sprintf("%x", sha256.Sum256([]byte(raw))))
+}
+
+func (p *PilotAdmin) manualBalancePolicy() *httpapi.ManualBalancePolicy {
+	return &httpapi.ManualBalancePolicy{
+		AllowAccount: func(id int64, raw string) bool {
+			return p.validPinnedURL(raw, false, strconv.FormatInt(id, 10))
+		},
+		AllowAlerts: func(n httpapi.NotificationConfigDTO) bool {
+			return p.balanceAlertsAllowed(map[string]any{
+				"bark_enabled": n.BarkEnabled, "bark_server_url": n.BarkServerURL,
+				"dingtalk_enabled": n.DingTalkEnabled, "dingtalk_webhook": n.DingTalkWebhook,
+				"email_enabled": n.EmailEnabled, "smtp_host": n.SMTPHost,
+				"smtp_port": json.Number(strconv.Itoa(n.SMTPPort)), "smtp_tls_mode": n.SMTPTLSMode,
+			}, true)
+		},
+	}
 }
 
 func pilotInt(v any, low, high int64) bool {
@@ -276,18 +302,21 @@ func (p *PilotAdmin) opsWrite(c *gin.Context, path string, payload any) {
 	if path == "channel-balances/accounts/refresh" {
 		var rows []struct {
 			Success bool `json:"success"`
+			Skipped bool `json:"skipped"`
 		}
 		if pilotJSON(raw, &rows) != nil {
 			pilotFailure(c)
 			return
 		}
-		good := 0
+		good, skipped := 0, 0
 		for _, r := range rows {
-			if r.Success {
+			if r.Skipped {
+				skipped++
+			} else if r.Success {
 				good++
 			}
 		}
-		result["succeeded"], result["failed"] = good, len(rows)-good
+		result["succeeded"], result["failed"], result["skipped"] = good, len(rows)-good-skipped, skipped
 	}
 	response.Success(c, result)
 }
@@ -411,7 +440,7 @@ func (p *PilotAdmin) opsBalances(c *gin.Context, path string, patch map[string]a
 			}
 			rows = []any{account}
 		}
-		if !p.opsDestinationsAllowed(c, rows) {
+		if !p.balanceDestinationsAllowed(c, rows, true, account == nil) {
 			return
 		}
 		p.opsWrite(c, path, nil)
@@ -428,24 +457,44 @@ func (p *PilotAdmin) opsBalances(c *gin.Context, path string, patch map[string]a
 }
 
 func (p *PilotAdmin) opsDestinationsAllowed(c *gin.Context, rows []any) bool {
+	return p.balanceDestinationsAllowed(c, rows, false, false)
+}
+
+func (p *PilotAdmin) balanceDestinationsAllowed(c *gin.Context, rows []any, manual, batch bool) bool {
 	checkAlerts := false
+	manual = manual && p.local != nil && len(p.balancePins) > 0
+	approved, skipped := 0, 0
 	for _, raw := range rows {
 		row, _ := raw.(map[string]any)
 		if row["enabled"] != true {
 			continue
 		}
-		if !p.validOpsURL(pilotText(row, "base_url"), false) {
+		pin := ""
+		if manual {
+			id, _ := row["id"].(json.Number)
+			pin = id.String()
+		}
+		if !p.validPinnedURL(pilotText(row, "base_url"), false, pin) {
+			if manual && batch {
+				skipped++
+				continue
+			}
 			response.Forbidden(c, "上游地址未加入服务器授权主机列表")
 			return false
 		}
+		approved++
 		checkAlerts = checkAlerts || row["alert_enabled"] == true
+	}
+	if approved == 0 && skipped > 0 {
+		response.Forbidden(c, "没有已授权的 HTTPS 余额账号")
+		return false
 	}
 	if checkAlerts {
 		settings := p.opsRead(c, "notification/config")
 		if settings == nil {
 			return false
 		}
-		if !p.validAlertHosts(settings) {
+		if !p.balanceAlertsAllowed(settings, manual) {
 			response.Forbidden(c, "请先核对告警接收服务的授权主机")
 			return false
 		}
@@ -540,10 +589,18 @@ func (p *PilotAdmin) opsAccount(c *gin.Context, path string, old, patch map[stri
 }
 
 func (p *PilotAdmin) validAlertHosts(data map[string]any) bool {
+	return p.balanceAlertsAllowed(data, false)
+}
+
+func (p *PilotAdmin) balanceAlertsAllowed(data map[string]any, manual bool) bool {
+	pin := ""
+	if manual {
+		pin = "dingtalk_webhook"
+	}
 	if data["bark_enabled"] == true && !p.validOpsURL(pilotText(data, "bark_server_url"), false) {
 		return false
 	}
-	if data["dingtalk_enabled"] == true && !p.validOpsURL(pilotText(data, "dingtalk_webhook"), true) {
+	if data["dingtalk_enabled"] == true && !p.validPinnedURL(pilotText(data, "dingtalk_webhook"), true, pin) {
 		return false
 	}
 	if data["email_enabled"] == true {

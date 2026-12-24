@@ -118,6 +118,10 @@ func (s *Server) maybeSendLowBalanceAlert(ctx context.Context, account ChannelBa
 	if err != nil {
 		return false, "加载通知配置失败：" + err.Error()
 	}
+	if p, ok := ctx.Value(manualBalanceKey{}).(*ManualBalancePolicy); ok &&
+		(p == nil || p.AllowAlerts == nil || !p.AllowAlerts(config)) {
+		return false, "通知地址未授权"
+	}
 	claimed, err := claimMergedAlert(ctx, s.adminStore, fmt.Sprintf("balance:%d", account.ID), now)
 	if err != nil {
 		return false, "检查告警合并状态失败：" + err.Error()

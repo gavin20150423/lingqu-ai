@@ -418,6 +418,7 @@ type ChannelBalanceOverviewDTO struct {
 }
 
 type ChannelBalanceRefreshResultDTO struct {
+	Skipped             bool    `json:"skipped,omitempty"`
 	ID                  int64   `json:"id"`
 	Success             bool    `json:"success"`
 	Message             string  `json:"message,omitempty"`

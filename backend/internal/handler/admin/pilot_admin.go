@@ -47,6 +47,7 @@ type PilotAdmin struct {
 	reports                    bool
 	manage, membership         bool
 	local                      *pilotLocal
+	balancePins                map[string]string
 	mu                         sync.Mutex
 }
 
@@ -68,11 +69,16 @@ func PilotResolver() func() *PilotAdmin {
 
 func NewPilotAdmin() *PilotAdmin { return PilotResolver()() }
 
-func readPilotSettings() (pilotSettings, string, bool) {
+func pilotConfigPath() string {
 	path := os.Getenv("SUBPILOT_ADMIN_CONFIG")
 	if path == "" {
 		path = "/run/secrets/lingqu-pilot.json"
 	}
+	return path
+}
+
+func readPilotSettings() (pilotSettings, string, bool) {
+	path := pilotConfigPath()
 	raw, err := os.ReadFile(path) //nolint:gosec // G703: fixed deployment secret or SUBPILOT_ADMIN_CONFIG set by the operator, never HTTP input.
 	var cfg pilotSettings
 	if err != nil || json.Unmarshal(raw, &cfg) != nil {

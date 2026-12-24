@@ -188,16 +188,24 @@ func (t *taskCenter) execute(ctx context.Context, id string, manual bool, run *T
 }
 
 func (t *taskCenter) check(ctx context.Context, id string, run *TaskRun) (httpapi.CheckResult, error) {
+	if run.Manual && id == "balance" && t.engine.manualBalance != nil {
+		ctx = httpapi.WithManualBalancePolicy(ctx, t.engine.manualBalance)
+	}
 	result, err := t.engine.server.RunCheck(ctx, id, run.BalanceID)
 	run.Checked = result.Checked
 	if id == "balance" {
 		run.Attempted = len(result.Balances)
 		for _, item := range result.Balances {
-			if item.Success {
+			if item.Skipped {
+				run.Attempted--
+			} else if item.Success {
 				run.Succeeded++
 			} else {
 				run.Failed++
 			}
+		}
+		if n := len(result.Balances) - run.Attempted; n > 0 {
+			run.Message = fmt.Sprintf("成功 %d 项，失败 %d 项，跳过 %d 个未授权地址", run.Succeeded, run.Failed, n)
 		}
 	} else {
 		stats := result.Review
