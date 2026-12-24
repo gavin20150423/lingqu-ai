@@ -299,9 +299,8 @@ func openEmbeddedPilot(parent context.Context, host *config.Config, cfg pilotSet
 	var manual *httpapi.ManualBalancePolicy
 	if p.checks {
 		p.balancePins = readManualBalancePins()
-		if len(p.balancePins) > 0 {
-			manual = p.manualBalancePolicy()
-		}
+		// A direct IP account needs the same pre-dial checks even without pins.
+		manual = p.manualBalancePolicy()
 	}
 	l.instance, err = engine.Start(ctx, engine.Config{DB: l.db, NewAPIDB: l.other, Legacy: legacy, Isolated: preview,
 		ManualBalance: manual,

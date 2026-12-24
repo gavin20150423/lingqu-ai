@@ -1,7 +1,6 @@
 package httpapi
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -17,7 +16,6 @@ import (
 const (
 	channelBalanceTypeNewAPI            = "newapi"
 	channelBalanceTypeSub2API           = "sub2api"
-	channelBalanceTypeFutureAPI         = "futureapi"
 	defaultBalanceUnit                  = "USD"
 	defaultBalanceAlertCooldownHours    = 24
 	maxChannelBalanceAutoRefreshMinutes = 10080
@@ -66,22 +64,6 @@ type newAPIUserSelfResponse struct {
 		Quota float64 `json:"quota"`
 	} `json:"data"`
 	Message string `json:"message"`
-}
-
-type futureAPIAuthResponse struct {
-	Token        string `json:"token"`
-	RefreshToken string `json:"refresh_token"`
-	Data         *struct {
-		Token        string `json:"token"`
-		RefreshToken string `json:"refresh_token"`
-	} `json:"data,omitempty"`
-}
-
-type futureAPIUserSelfResponse struct {
-	Balance float64 `json:"balance"`
-	Data    *struct {
-		Balance float64 `json:"balance"`
-	} `json:"data,omitempty"`
 }
 
 func (s *Server) handleChannelBalanceOverview(w http.ResponseWriter, r *http.Request) {
@@ -372,6 +354,9 @@ func (s *Server) runChannelBalanceAutoRefreshOnce(ctx context.Context, logger *l
 }
 
 func channelBalanceAccountFromRequest(req channelBalanceAccountRequest, isCreate bool, current ChannelBalanceAccountDTO) (ChannelBalanceAccountDTO, error) {
+	if !isCreate && normalizeChannelBalanceType(current.Type) == "" {
+		return ChannelBalanceAccountDTO{}, errors.New("unsupported stored balance account type")
+	}
 	account := current
 	account.Name = strings.TrimSpace(req.Name)
 	account.Type = normalizeChannelBalanceType(req.Type)
@@ -443,20 +428,17 @@ func validateChannelBalanceAccount(account ChannelBalanceAccountDTO, isCreate bo
 	if account.Name == "" {
 		return errors.New("name is required")
 	}
-	if account.Type == "" {
+	if account.Type != channelBalanceTypeNewAPI && account.Type != channelBalanceTypeSub2API {
 		return errors.New("type must be newapi or sub2api")
 	}
 	if account.BaseURL == "" {
 		return errors.New("base_url is required")
 	}
-	if isCreate && account.Type != channelBalanceTypeFutureAPI && strings.TrimSpace(account.Key) == "" {
+	if isCreate && strings.TrimSpace(account.Key) == "" {
 		return errors.New("key is required")
 	}
 	if account.Type == channelBalanceTypeNewAPI && account.UpstreamUserID <= 0 {
 		return errors.New("upstream_user_id is required for newapi")
-	}
-	if account.Type == channelBalanceTypeFutureAPI && (strings.TrimSpace(account.Sub2APIEmail) == "" || strings.TrimSpace(account.Sub2APIPassword) == "") {
-		return errors.New("email and password are required for futureapi")
 	}
 	if account.RechargeMultiplier <= 0 {
 		return errors.New("recharge_multiplier must be greater than 0")
@@ -470,9 +452,6 @@ func validateChannelBalanceAccount(account ChannelBalanceAccountDTO, isCreate bo
 		}
 		if account.Type == channelBalanceTypeNewAPI && strings.TrimSpace(account.Key) == "" {
 			return errors.New("key is required for newapi cost sync")
-		}
-		if account.Type == channelBalanceTypeFutureAPI {
-			return errors.New("futureapi cost sync is not supported")
 		}
 	}
 	if account.Threshold < 0 {
@@ -514,8 +493,6 @@ func normalizeChannelBalanceType(value string) string {
 		return channelBalanceTypeNewAPI
 	case channelBalanceTypeSub2API:
 		return channelBalanceTypeSub2API
-	case channelBalanceTypeFutureAPI:
-		return channelBalanceTypeFutureAPI
 	default:
 		return ""
 	}
@@ -555,8 +532,6 @@ func queryChannelBalanceAccount(ctx context.Context, account ChannelBalanceAccou
 		return querySub2APIAccountBalance(ctx, account)
 	case channelBalanceTypeNewAPI:
 		return queryNewAPIAccountBalance(ctx, account)
-	case channelBalanceTypeFutureAPI:
-		return queryFutureAPIAccountBalance(ctx, account)
 	default:
 		return 0, "", errors.New("invalid channel balance account type")
 	}
@@ -564,7 +539,7 @@ func queryChannelBalanceAccount(ctx context.Context, account ChannelBalanceAccou
 
 func querySub2APIAccountBalance(ctx context.Context, account ChannelBalanceAccountDTO) (float64, string, error) {
 	var response sub2APIUsageResponse
-	if err := getAccountJSON(ctx, http.MethodGet, account.BaseURL+"/v1/usage", account, nil, &response); err != nil {
+	if err := getAccountJSON(ctx, account.BaseURL+"/v1/usage", account, nil, &response); err != nil {
 		return 0, "", err
 	}
 	unit := strings.TrimSpace(response.Unit)
@@ -585,7 +560,7 @@ func queryNewAPIAccountBalance(ctx context.Context, account ChannelBalanceAccoun
 		return 0, "", errors.New("newapi upstream_user_id is required")
 	}
 	var status newAPIStatusResponse
-	if err := getAccountJSON(ctx, http.MethodGet, account.BaseURL+"/api/status", account, nil, &status); err != nil {
+	if err := getAccountJSON(ctx, account.BaseURL+"/api/status", account, nil, &status); err != nil {
 		return 0, "", err
 	}
 	quotaPerUnit := status.Data.QuotaPerUnit
@@ -595,7 +570,7 @@ func queryNewAPIAccountBalance(ctx context.Context, account ChannelBalanceAccoun
 
 	var userSelf newAPIUserSelfResponse
 	headers := map[string]string{"New-Api-User": strconv.FormatInt(account.UpstreamUserID, 10)}
-	if err := getAccountJSON(ctx, http.MethodGet, account.BaseURL+"/api/user/self", account, headers, &userSelf); err != nil {
+	if err := getAccountJSON(ctx, account.BaseURL+"/api/user/self", account, headers, &userSelf); err != nil {
 		return 0, "", err
 	}
 	if !userSelf.Success {
@@ -608,51 +583,12 @@ func queryNewAPIAccountBalance(ctx context.Context, account ChannelBalanceAccoun
 	return userSelf.Data.Quota / quotaPerUnit, defaultBalanceUnit, nil
 }
 
-func queryFutureAPIAccountBalance(ctx context.Context, account ChannelBalanceAccountDTO) (float64, string, error) {
-	email := strings.TrimSpace(account.Sub2APIEmail)
-	password := strings.TrimSpace(account.Sub2APIPassword)
-	if email == "" || password == "" {
-		return 0, "", errors.New("futureapi email and password are required")
-	}
-	loginBody, err := json.Marshal(map[string]string{"email": email, "password": password})
-	if err != nil {
-		return 0, "", err
-	}
-	var auth futureAPIAuthResponse
-	if err := requestAccountJSON(ctx, http.MethodPost, account.BaseURL+"/api/v1/auth/login", loginBody, "", nil, &auth); err != nil {
-		return 0, "", fmt.Errorf("futureapi login failed: %w", err)
-	}
-	token := strings.TrimSpace(auth.Token)
-	if token == "" && auth.Data != nil {
-		token = strings.TrimSpace(auth.Data.Token)
-	}
-	if token == "" {
-		return 0, "", errors.New("futureapi login response missing token")
-	}
-	var user futureAPIUserSelfResponse
-	if err := requestAccountJSON(ctx, http.MethodGet, account.BaseURL+"/api/v1/auth/me", nil, token, nil, &user); err != nil {
-		return 0, "", fmt.Errorf("futureapi user balance failed: %w", err)
-	}
-	balance := user.Balance
-	if user.Data != nil {
-		balance = user.Data.Balance
-	}
-	return balance, defaultBalanceUnit, nil
-}
-
-func getAccountJSON(ctx context.Context, method, url string, account ChannelBalanceAccountDTO, headers map[string]string, dst any) error {
-	return requestAccountJSON(ctx, method, url, nil, account.Key, headers, dst)
-}
-
-func requestAccountJSON(ctx context.Context, method, url string, body []byte, token string, headers map[string]string, dst any) error {
-	request, err := http.NewRequestWithContext(ctx, method, url, bytes.NewReader(body))
+func getAccountJSON(ctx context.Context, url string, account ChannelBalanceAccountDTO, headers map[string]string, dst any) error {
+	request, err := http.NewRequestWithContext(ctx, http.MethodGet, url, nil)
 	if err != nil {
 		return err
 	}
-	if len(body) > 0 {
-		request.Header.Set("Content-Type", "application/json")
-	}
-	if strings.TrimSpace(token) != "" {
+	if token := strings.TrimSpace(account.Key); token != "" {
 		request.Header.Set("Authorization", "Bearer "+token)
 	}
 	for key, value := range headers {

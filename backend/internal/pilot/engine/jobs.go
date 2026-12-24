@@ -76,6 +76,7 @@ func (p *probeTasks) manual(ctx context.Context, id string) (httpapi.ManualProbe
 	if err = p.accounts.RecordProbeResult(ctx, result); err != nil {
 		return httpapi.ManualProbeResultDTO{}, errors.New("probe record unavailable")
 	}
+	p.store.InvalidateAccountTimelines(result.AccountID)
 	// The manual handler updates the in-memory health overlay after this return.
 	return httpapi.ManualProbeResultDTO{
 		AccountID: result.AccountID, GroupID: result.GroupID, Platform: string(result.Platform),

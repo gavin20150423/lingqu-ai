@@ -1246,6 +1246,7 @@ type AdminStore struct {
 	newAPIQuotaPerUnit float64
 	timelineMu         stdsync.Mutex
 	timelineCache      map[string]dashboardTimelineCacheEntry
+	timelineVersion    map[string]uint64
 }
 
 // ObservationsOnly avoids mirroring quota suspensions into gateway accounts.
@@ -2103,9 +2104,6 @@ LEFT JOIN subpilot_group_configs group_cfg ON group_cfg.group_id = params.group_
 WHERE ag.group_id = params.group_id_bigint
 	AND a.deleted_at IS NULL
 	AND g.deleted_at IS NULL
-	AND COALESCE(a.schedulable, true)
-	AND LOWER(COALESCE(a.status, '')) IN ('', 'active', 'enabled', 'healthy')
-	AND COALESCE(cfg.enabled, true)
 ORDER BY a.name, a.id`
 
 var dashboardGroupTimelineBatchQuery = withSQLTokens(`
@@ -2124,14 +2122,10 @@ account_params AS MATERIALIZED (
 	JOIN accounts a ON a.id = ag.account_id
 	JOIN groups g ON g.id = ag.group_id
 	CROSS JOIN params
-	LEFT JOIN subpilot_channel_configs cfg ON cfg.account_id = a.id::text
 	LEFT JOIN subpilot_group_configs group_cfg ON group_cfg.group_id = params.group_id_text
 	WHERE ag.group_id = params.group_id_bigint
 		AND a.deleted_at IS NULL
 		AND g.deleted_at IS NULL
-		AND COALESCE(a.schedulable, true)
-		AND LOWER(COALESCE(a.status, '')) IN ('', 'active', 'enabled', 'healthy')
-		AND COALESCE(cfg.enabled, true)
 )
 SELECT
 	account_params.account_id_text,
@@ -2248,6 +2242,7 @@ type dashboardTimelineAccount struct {
 	platform            string
 	probeModel          string
 	degradedThresholdMS int
+	cacheVersion        uint64
 }
 
 type dashboardTimelineAccumulator struct {
@@ -2346,6 +2341,23 @@ func dashboardTimelineCacheKey(account dashboardTimelineAccount, groupID string)
 	return account.accountID + "\x00" + groupID + "\x00" + account.probeModel + "\x00" + strconv.Itoa(account.degradedThresholdMS)
 }
 
+// InvalidateAccountTimelines drops every group and threshold variant after a
+// manual probe commits. Older reads still in flight must not refill the cache.
+func (s *AdminStore) InvalidateAccountTimelines(accountID string) {
+	s.timelineMu.Lock()
+	defer s.timelineMu.Unlock()
+	if s.timelineVersion == nil {
+		s.timelineVersion = make(map[string]uint64)
+	}
+	s.timelineVersion[accountID]++
+	prefix := accountID + "\x00"
+	for key := range s.timelineCache {
+		if strings.HasPrefix(key, prefix) {
+			delete(s.timelineCache, key)
+		}
+	}
+}
+
 func applyDashboardTimelineEntry(detail *httpapi.DashboardChannelTimelineDTO, entry dashboardTimelineCacheEntry) {
 	detail.Loaded = true
 	detail.TTFTMS = entry.latestTTFT
@@ -2397,6 +2409,7 @@ func (s *AdminStore) DashboardGroupTimelines(ctx context.Context, groupID string
 	now := time.Now()
 	s.timelineMu.Lock()
 	for index, account := range accounts {
+		accounts[index].cacheVersion = s.timelineVersion[account.accountID]
 		result.Channels[index] = httpapi.DashboardChannelTimelineDTO{
 			AccountID:     account.accountID,
 			ProbeLogs:     []httpapi.DashboardProbeLogDTO{},
@@ -2464,7 +2477,9 @@ func (s *AdminStore) DashboardGroupTimelines(ctx context.Context, groupID string
 	}
 	for _, account := range accounts {
 		entry := accumulators[account.accountID].cacheEntry()
-		s.timelineCache[dashboardTimelineCacheKey(account, groupID)] = entry
+		if account.cacheVersion == s.timelineVersion[account.accountID] {
+			s.timelineCache[dashboardTimelineCacheKey(account, groupID)] = entry
+		}
 		index := indexByAccountID[account.accountID]
 		applyDashboardTimelineEntry(&result.Channels[index], entry)
 	}
@@ -3797,6 +3812,7 @@ const dashboardTimelineQueryTimeout = 5 * time.Second
 func (s *AdminStore) dashboardTimelineCached(ctx context.Context, accountID, groupID, probeModel string, degradedThresholdMS int) ([]httpapi.DashboardTimelinePointDTO, []httpapi.DashboardTimelinePointDTO, []httpapi.DashboardTimelinePointDTO, []httpapi.DashboardProbeLogDTO, *int, *int, error) {
 	cacheKey := accountID + "\x00" + groupID + "\x00" + probeModel + "\x00" + strconv.Itoa(degradedThresholdMS)
 	s.timelineMu.Lock()
+	version := s.timelineVersion[accountID]
 	if cached, ok := s.timelineCache[cacheKey]; ok && time.Now().Before(cached.expiresAt) {
 		s.timelineMu.Unlock()
 		return cached.timeline, cached.usageTimeline, cached.probeTimeline, cached.probeLogs, cached.latestTTFT, cached.latestPing, nil
@@ -3808,6 +3824,10 @@ func (s *AdminStore) dashboardTimelineCached(ctx context.Context, accountID, gro
 		return nil, nil, nil, nil, nil, nil, err
 	}
 	s.timelineMu.Lock()
+	defer s.timelineMu.Unlock()
+	if version != s.timelineVersion[accountID] {
+		return timeline, usageTimeline, probeTimeline, probeLogs, latestTTFT, latestPing, nil
+	}
 	if s.timelineCache == nil {
 		s.timelineCache = make(map[string]dashboardTimelineCacheEntry)
 	}
@@ -3816,7 +3836,6 @@ func (s *AdminStore) dashboardTimelineCached(ctx context.Context, accountID, gro
 		probeLogs: probeLogs, latestTTFT: latestTTFT, latestPing: latestPing,
 		expiresAt: time.Now().Add(dashboardTimelineCacheTTL),
 	}
-	s.timelineMu.Unlock()
 	return timeline, usageTimeline, probeTimeline, probeLogs, latestTTFT, latestPing, nil
 }
 
@@ -4636,9 +4655,12 @@ func (s *AdminStore) ChannelBalanceOverview(ctx context.Context) (httpapi.Channe
 	if err != nil {
 		return httpapi.ChannelBalanceOverviewDTO{}, err
 	}
+	// Keep unsupported records for historical accounting without scheduling
+	// balance lookups or offering their stored credentials for editing.
 	const query = `
 SELECT ` + channelBalanceAccountSelectColumns + `
 FROM subpilot_channel_balance_accounts
+WHERE type IN ('newapi', 'sub2api')
 ORDER BY id DESC`
 	rows, err := s.db.QueryContext(ctx, query)
 	if err != nil {

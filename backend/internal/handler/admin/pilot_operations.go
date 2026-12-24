@@ -61,6 +61,13 @@ func (p *PilotAdmin) validOpsURL(raw string, webhook bool) bool {
 	return p.validPinnedURL(raw, webhook, "")
 }
 
+// Only balance accounts have a direct HTTP option. Keep webhook and other
+// operation URL checks HTTPS-only, even for an explicitly allowed host.
+func (p *PilotAdmin) validBalanceURL(raw, pin string) bool {
+	return p.validPinnedURL(raw, false, pin) ||
+		(p.local != nil && p.checks && !p.isolated && httpapi.PublicBalanceHTTPURL(raw))
+}
+
 // Pins are scoped to a stored balance account or its alert, never to arbitrary
 // hostnames. Only manual checks on the embedded server consult them.
 func (p *PilotAdmin) validPinnedURL(raw string, webhook bool, pin string) bool {
@@ -78,7 +85,7 @@ func (p *PilotAdmin) validPinnedURL(raw string, webhook bool, pin string) bool {
 func (p *PilotAdmin) manualBalancePolicy() *httpapi.ManualBalancePolicy {
 	return &httpapi.ManualBalancePolicy{
 		AllowAccount: func(id int64, raw string) bool {
-			return p.validPinnedURL(raw, false, strconv.FormatInt(id, 10))
+			return p.validBalanceURL(raw, strconv.FormatInt(id, 10))
 		},
 		AllowAlerts: func(n httpapi.NotificationConfigDTO) bool {
 			return p.balanceAlertsAllowed(map[string]any{
@@ -138,7 +145,7 @@ func pilotValidForm(data map[string]any, fields string) bool {
 				return false
 			}
 		case "type":
-			if v != "newapi" && v != "sub2api" && v != "futureapi" {
+			if v != "newapi" && v != "sub2api" {
 				return false
 			}
 		case "contact_channel":
@@ -301,8 +308,9 @@ func (p *PilotAdmin) opsWrite(c *gin.Context, path string, payload any) {
 	result := gin.H{"success": true}
 	if path == "channel-balances/accounts/refresh" {
 		var rows []struct {
-			Success bool `json:"success"`
-			Skipped bool `json:"skipped"`
+			ID      int64 `json:"id"`
+			Success bool  `json:"success"`
+			Skipped bool  `json:"skipped,omitempty"`
 		}
 		if pilotJSON(raw, &rows) != nil {
 			pilotFailure(c)
@@ -317,6 +325,7 @@ func (p *PilotAdmin) opsWrite(c *gin.Context, path string, payload any) {
 			}
 		}
 		result["succeeded"], result["failed"], result["skipped"] = good, len(rows)-good-skipped, skipped
+		result["results"] = rows
 	}
 	response.Success(c, result)
 }
@@ -462,7 +471,7 @@ func (p *PilotAdmin) opsDestinationsAllowed(c *gin.Context, rows []any) bool {
 
 func (p *PilotAdmin) balanceDestinationsAllowed(c *gin.Context, rows []any, manual, batch bool) bool {
 	checkAlerts := false
-	manual = manual && p.local != nil && len(p.balancePins) > 0
+	manual = manual && p.local != nil && p.checks
 	approved, skipped := 0, 0
 	for _, raw := range rows {
 		row, _ := raw.(map[string]any)
@@ -474,7 +483,7 @@ func (p *PilotAdmin) balanceDestinationsAllowed(c *gin.Context, rows []any, manu
 			id, _ := row["id"].(json.Number)
 			pin = id.String()
 		}
-		if !p.validPinnedURL(pilotText(row, "base_url"), false, pin) {
+		if !p.validBalanceURL(pilotText(row, "base_url"), pin) {
 			if manual && batch {
 				skipped++
 				continue
@@ -486,7 +495,7 @@ func (p *PilotAdmin) balanceDestinationsAllowed(c *gin.Context, rows []any, manu
 		checkAlerts = checkAlerts || row["alert_enabled"] == true
 	}
 	if approved == 0 && skipped > 0 {
-		response.Forbidden(c, "没有已授权的 HTTPS 余额账号")
+		response.Forbidden(c, "没有已授权的余额账号")
 		return false
 	}
 	if checkAlerts {
@@ -542,12 +551,17 @@ func (p *PilotAdmin) opsAccount(c *gin.Context, path string, old, patch map[stri
 		response.BadRequest(c, "名称、类型和服务地址必填")
 		return
 	}
-	if old == nil && !p.validOpsURL(pilotText(data, "base_url"), false) {
-		response.BadRequest(c, "请填写已授权主机的 HTTPS 服务地址，不含查询参数")
+	validDestination := p.validBalanceURL(pilotText(data, "base_url"), "")
+	if old == nil && !validDestination {
+		message := "请填写已授权主机的 HTTPS 服务地址，不含查询参数"
+		if p.local != nil && p.checks && !p.isolated {
+			message = "请填写已授权的 HTTPS 地址或 HTTP 公网 IP 地址，不含凭据和查询参数"
+		}
+		response.BadRequest(c, message)
 		return
 	}
 	if !p.isolated && (old == nil || patch["enabled"] == true || patch["cost_sync_enabled"] == true || patch["key"] != nil || patch["sub2api_password"] != nil) {
-		if !p.validOpsURL(pilotText(data, "base_url"), false) {
+		if !validDestination {
 			response.Forbidden(c, "请先在服务端核对上游主机")
 			return
 		}
@@ -560,8 +574,8 @@ func (p *PilotAdmin) opsAccount(c *gin.Context, path string, old, patch map[stri
 		response.BadRequest(c, "New API 账号需填写上游用户 ID")
 		return
 	}
-	if data["type"] == "futureapi" && data["cost_sync_enabled"] == true {
-		response.BadRequest(c, "Future API 暂不支持成本同步")
+	if data["type"] != "newapi" && data["type"] != "sub2api" {
+		response.BadRequest(c, "该余额账号类型已不受支持")
 		return
 	}
 	if p.isolated {
@@ -569,10 +583,10 @@ func (p *PilotAdmin) opsAccount(c *gin.Context, path string, old, patch map[stri
 			response.BadRequest(c, "隔离预览使用示例凭据，请勿填写真实密钥和密码")
 			return
 		}
-		if old == nil && data["type"] != "futureapi" {
+		if old == nil {
 			data["key"] = "local-example-only"
 		}
-		if data["type"] == "futureapi" || (data["type"] == "sub2api" && data["cost_sync_enabled"] == true) {
+		if data["type"] == "sub2api" && data["cost_sync_enabled"] == true {
 			if pilotText(data, "sub2api_email") == "" {
 				data["sub2api_email"] = "preview@example.invalid"
 			}
@@ -581,7 +595,7 @@ func (p *PilotAdmin) opsAccount(c *gin.Context, path string, old, patch map[stri
 			}
 		}
 	}
-	if old == nil && data["type"] != "futureapi" && pilotText(data, "key") == "" {
+	if old == nil && pilotText(data, "key") == "" {
 		response.BadRequest(c, "请提供上游访问凭据")
 		return
 	}

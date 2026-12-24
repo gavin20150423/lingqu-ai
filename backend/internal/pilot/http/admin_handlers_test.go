@@ -613,66 +613,22 @@ func TestChannelBalanceHandlerAcceptsLargeNewAPIUserID(t *testing.T) {
 	}
 }
 
-func TestChannelBalanceFutureAPILoginRefreshesWalletBalance(t *testing.T) {
-	var loginCalled bool
-	var meCalled bool
-	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		switch r.URL.Path {
-		case "/api/v1/auth/login":
-			loginCalled = true
-			if r.Method != http.MethodPost {
-				t.Fatalf("login method = %s", r.Method)
-			}
-			var payload map[string]string
-			if err := json.NewDecoder(r.Body).Decode(&payload); err != nil {
-				t.Fatalf("decode login payload: %v", err)
-			}
-			if payload["email"] != "user@example.com" || payload["password"] != "secret-password" {
-				t.Fatalf("login payload = %+v", payload)
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"token": "future-jwt", "refresh_token": "future-refresh"})
-		case "/api/v1/auth/me":
-			meCalled = true
-			if r.Header.Get("Authorization") != "Bearer future-jwt" {
-				t.Fatalf("authorization = %q", r.Header.Get("Authorization"))
-			}
-			writeJSON(w, http.StatusOK, map[string]any{"id": 123, "balance": 48.99})
-		default:
-			t.Fatalf("unexpected path = %s", r.URL.Path)
-		}
-	}))
-	defer upstream.Close()
-
+func TestChannelBalanceRejectsUnknownAccountType(t *testing.T) {
 	store := &recordingAdminStore{balanceAccount: ChannelBalanceAccountDTO{
-		ID: 7, Name: "Future API", Type: "futureapi", BaseURL: upstream.URL,
-		Sub2APIEmail: "user@example.com", Sub2APIPassword: "secret-password",
-		Enabled: true, Unit: "USD", BalanceExchangeRate: 1,
+		ID: 7, Name: "Archived", Type: "retired", BaseURL: "https://example.invalid",
+		Enabled: true, Unit: "USD", Balance: 14, BalanceExchangeRate: 1,
 	}}
 	api := NewServer(ServerConfig{AdminToken: "secret-token", AdminStore: store})
-
-	resp := authed(api, http.MethodPost, "/v1/admin/channel-balances/accounts/7/refresh", "")
-	if resp.Code != http.StatusOK {
-		t.Fatalf("refresh futureapi status = %d body=%s", resp.Code, resp.Body.String())
+	const path = "/v1/admin/channel-balances/accounts"
+	const body = `{"name":"Archived","type":"retired","base_url":"https://example.invalid","key":"example"}`
+	if resp := authed(api, http.MethodPost, path, body); resp.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported account creation returned %d", resp.Code)
 	}
-	if !loginCalled || !meCalled {
-		t.Fatalf("futureapi calls login=%v me=%v", loginCalled, meCalled)
+	if resp := authed(api, http.MethodPut, path+"/7", strings.Replace(body, "retired", "sub2api", 1)); resp.Code != http.StatusBadRequest {
+		t.Fatalf("unsupported account conversion returned %d", resp.Code)
 	}
-	if store.balanceAccount.Balance != 48.99 {
-		t.Fatalf("futureapi balance = %+v", store.balanceAccount)
-	}
-}
-
-func TestChannelBalanceHandlerCreatesFutureAPIWithLoginCredentials(t *testing.T) {
-	store := &recordingAdminStore{}
-	api := NewServer(ServerConfig{AdminToken: "secret-token", AdminStore: store})
-
-	body := `{"name":"Future API","type":"futureapi","base_url":"https://www.futureapi.cc","sub2api_email":"user@example.com","sub2api_password":"secret-password","enabled":true}`
-	resp := authed(api, http.MethodPost, "/v1/admin/channel-balances/accounts", body)
-	if resp.Code != http.StatusOK {
-		t.Fatalf("create futureapi status = %d body=%s", resp.Code, resp.Body.String())
-	}
-	if store.balanceAccount.Type != "futureapi" || store.balanceAccount.Key != "" || store.balanceAccount.Sub2APIEmail != "user@example.com" || store.balanceAccount.Sub2APIPassword != "secret-password" {
-		t.Fatalf("stored futureapi account = %+v", store.balanceAccount)
+	if _, _, err := queryChannelBalanceAccount(context.Background(), store.balanceAccount); err == nil || err.Error() != "invalid channel balance account type" {
+		t.Fatalf("unknown type did not fail before querying: %v", err)
 	}
 }
 

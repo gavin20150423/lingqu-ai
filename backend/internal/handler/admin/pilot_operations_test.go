@@ -135,6 +135,81 @@ func TestPilotOperations(t *testing.T) {
 	require.Empty(t, writes)
 }
 
+func TestPilotDirectBalanceOperations(t *testing.T) {
+	t.Setenv("SUBPILOT_OPERATIONS_HOSTS", "")
+	const base = "http://8.8.8.8:8080"
+	const record = `{"settings":{"auto_refresh_minutes":30,"cost_sync_interval_minutes":40},"items":[{"id":76,"name":"direct","type":"sub2api","enabled":true,"base_url":"` + base + `"}]}`
+	const batch = `[{"id":76,"success":true,"balance":120,"unit":"hidden"},{"id":7,"success":false,"message":"hidden"},{"id":8,"success":false,"skipped":true,"alert_message":"hidden"}]`
+	// Only the local admin stub receives HTTP requests. No balance target is contacted.
+	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/v1/admin/channel-balances/overview":
+			_, _ = io.WriteString(w, record)
+		case "/v1/admin/channel-balances/accounts/refresh":
+			_, _ = io.WriteString(w, batch)
+		case "/v1/admin/channel-balances/accounts/76/refresh", "/v1/admin/channel-balances/accounts", "/v1/admin/channel-balances/accounts/76", "/v1/admin/channel-balances/settings":
+			_, _ = io.WriteString(w, `{"success":true,"message":"hidden"}`)
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer s.Close()
+	p := pilotClient(pilotSettings{URL: s.URL, Mode: "policy", ManualChecks: true}, "fixture")
+	p.manage = true
+	call := func(method, path, body string, expected int) map[string]any {
+		t.Helper()
+		router := gin.New()
+		router.Handle(method, "/"+path, p.Operations(path))
+		w := httptest.NewRecorder()
+		router.ServeHTTP(w, httptest.NewRequest(method, "/"+strings.ReplaceAll(path, ":id", "76"), strings.NewReader(body)))
+		require.Equal(t, expected, w.Code, w.Body.String())
+		require.NotContains(t, w.Body.String(), "hidden")
+		var result struct {
+			Data map[string]any `json:"data"`
+		}
+		require.NoError(t, json.Unmarshal(w.Body.Bytes(), &result))
+		return result.Data
+	}
+	const accounts = "channel-balances/accounts"
+	const single = accounts + "/:id/refresh"
+	const create = `{"name":"new","type":"sub2api","key":"hidden","base_url":"` + base + `/path"}`
+	call("POST", single, "{}", 403) // Standalone cannot opt into direct HTTP.
+	p.local = &pilotLocal{}
+	p.checks = false
+	call("POST", single, "{}", 403)
+	require.False(t, p.validBalanceURL(base, ""))
+	p.checks = true
+	p.isolated = true
+	require.False(t, p.validBalanceURL(base, ""))
+	p.isolated = false
+	p.manage = false
+	call("POST", accounts, create, 403)
+	p.manage = true
+	call("POST", accounts, create, 200)
+	call("POST", accounts, strings.ReplaceAll(create, "8.8.8.8", "127.0.0.1"), 400)
+	call("POST", single, "{}", 200)
+	result := call("POST", accounts+"/refresh", "{}", 200)
+	require.Equal(t, float64(1), result["succeeded"])
+	require.Equal(t, float64(1), result["failed"])
+	require.Equal(t, float64(1), result["skipped"])
+	require.Equal(t, []any{
+		map[string]any{"id": float64(76), "success": true},
+		map[string]any{"id": float64(7), "success": false},
+		map[string]any{"id": float64(8), "success": false, "skipped": true},
+	}, result["results"])
+	cfg := call("GET", "channel-balances/config", "", 200)
+	row := cfg["items"].([]any)[0].(map[string]any)
+	call("PUT", accounts+"/:id", fmt.Sprintf(`{"_revision":%q,"enabled":true,"key":"hidden"}`, row["_revision"]), 200)
+	call("PUT", accounts+"/:id", fmt.Sprintf(`{"_revision":%q,"base_url":"http://1.1.1.1"}`, row["_revision"]), 400)
+	call("PUT", "channel-balances/settings", fmt.Sprintf(`{"_revision":%q,"auto_refresh_minutes":45}`, cfg["_revision"]), 200)
+	policy := p.manualBalancePolicy()
+	require.True(t, policy.AllowAccount(76, base))
+	require.False(t, policy.AllowAccount(76, "http://127.0.0.1"))
+	require.False(t, p.validOpsURL(base, false))
+	require.False(t, p.validAlertHosts(map[string]any{"bark_enabled": true, "bark_server_url": base}))
+	require.False(t, p.balanceAlertsAllowed(map[string]any{"dingtalk_enabled": true, "dingtalk_webhook": base}, true))
+}
+
 func TestManualBalancePinsReadIndependentFile(t *testing.T) {
 	file := filepath.Join(t.TempDir(), "pilot.json")
 	t.Setenv("SUBPILOT_ADMIN_CONFIG", file)

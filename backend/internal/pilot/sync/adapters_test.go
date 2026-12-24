@@ -1201,9 +1201,18 @@ func TestDashboardTimelineQueryUsesIndexedTypedFiltersAndSourceLimits(t *testing
 	}
 }
 
-func TestDashboardGroupTimelineAccountsExcludeDeletedAccounts(t *testing.T) {
-	if !strings.Contains(dashboardGroupTimelineAccountsQuery, "AND a.deleted_at IS NULL") {
-		t.Fatalf("dashboard group timeline account query must exclude soft-deleted accounts: %s", dashboardGroupTimelineAccountsQuery)
+func TestDashboardGroupTimelineAccountsIncludePausedButExcludeDeleted(t *testing.T) {
+	for _, query := range []string{dashboardGroupTimelineAccountsQuery, dashboardGroupTimelineBatchQuery} {
+		for _, required := range []string{"ag.group_id = params.group_id_bigint", "a.deleted_at IS NULL", "g.deleted_at IS NULL"} {
+			if !strings.Contains(query, required) {
+				t.Errorf("timeline query missing %q", required)
+			}
+		}
+		for _, excluded := range []string{"a.schedulable", "a.status", "cfg.enabled"} {
+			if strings.Contains(query, excluded) {
+				t.Errorf("timeline query must not exclude paused accounts via %q", excluded)
+			}
+		}
 	}
 	if !strings.Contains(dashboardAccountsQuery, "AND a.deleted_at IS NULL") {
 		t.Fatalf("dashboard account query must exclude soft-deleted accounts: %s", dashboardAccountsQuery)
@@ -1511,6 +1520,87 @@ func TestDashboardGroupTimelinesLoadsAndCachesSelectedGroupDetails(t *testing.T)
 		if detail.AccountID != "791" || !detail.Loaded || len(detail.UsageTimeline) != 1 || detail.TTFTMS == nil || *detail.TTFTMS != 1200 || detail.PingMS == nil || *detail.PingMS != 1800 {
 			t.Fatalf("call %d: detail = %+v", call, detail)
 		}
+	}
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestDashboardTimelinesInvalidateAllGroupsAndSplitRealAndProbeHistory(t *testing.T) {
+	db, mock := newMockDB(t)
+	store := NewAdminStore(db)
+	checkedAt := time.Now().UTC()
+	load := func(groupID string, afterProbe bool) {
+		t.Helper()
+		mock.ExpectQuery("FROM account_groups ag").WithArgs(groupID).
+			WillReturnRows(sqlmock.NewRows([]string{"account_id", "platform", "probe_model", "threshold"}).
+				AddRow("791", "openai", "gpt-5", 5000))
+		rows := sqlmock.NewRows([]string{"account_id", "source", "status", "ttft_ms", "ping_ms", "checked_at", "model", "message"})
+		if afterProbe {
+			rows.AddRow("791", "probe", "failed", nil, 300, checkedAt, "gpt-5", "timeout")
+		}
+		rows.AddRow("791", "usage", "healthy", 1200, 1800, checkedAt.Add(-time.Minute), nil, nil).
+			AddRow("791", "subpilot", "failed", nil, 240, checkedAt.Add(-2*time.Minute), nil, "timeout").
+			AddRow("791", "probe", "healthy", 700, 900, checkedAt.Add(-3*time.Minute), "gpt-5", nil)
+		mock.ExpectQuery("WITH params AS MATERIALIZED").WithArgs(groupID).WillReturnRows(rows)
+		got, err := store.DashboardGroupTimelines(context.Background(), groupID)
+		if err != nil || len(got.Channels) != 1 || !got.Channels[0].Loaded {
+			t.Fatalf("group %s: got %+v, err=%v", groupID, got, err)
+		}
+		d := got.Channels[0]
+		if len(d.UsageTimeline) != 2 || d.UsageTimeline[0].Status != "failed" || d.UsageTimeline[1].Status != "healthy" {
+			t.Fatalf("group %s real history: %+v", groupID, d.UsageTimeline)
+		}
+		if len(d.ProbeTimeline) == 0 || d.ProbeTimeline[0].Status != "healthy" ||
+			(afterProbe && (len(d.ProbeTimeline) != 2 || d.ProbeTimeline[1].Status != "failed")) ||
+			(!afterProbe && len(d.ProbeTimeline) != 1) {
+			t.Fatalf("group %s probe history: %+v", groupID, d.ProbeTimeline)
+		}
+	}
+	load("13", false)
+	load("14", false)
+	other := dashboardTimelineCacheKey(dashboardTimelineAccount{accountID: "7910"}, "13")
+	store.timelineCache[other] = dashboardTimelineCacheEntry{}
+	store.InvalidateAccountTimelines("791")
+	if _, ok := store.timelineCache[other]; !ok {
+		t.Fatal("unexpected eviction of another account")
+	}
+	load("13", true)
+	load("14", true)
+	if err := mock.ExpectationsWereMet(); err != nil {
+		t.Fatal(err)
+	}
+}
+
+// Match runs after cache lookup, while the SQL read is still in flight.
+type invalidateTimelineDuringRead struct{ store *AdminStore }
+
+func (arg invalidateTimelineDuringRead) Match(value driver.Value) bool {
+	arg.store.InvalidateAccountTimelines("791")
+	return value == "13"
+}
+
+func TestDashboardTimelineInvalidationPreventsStaleRefill(t *testing.T) {
+	db, mock := newMockDB(t)
+	store := NewAdminStore(db)
+	mock.ExpectQuery("FROM account_groups ag").WithArgs("13").
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "platform", "probe_model", "threshold"}).
+			AddRow("791", "openai", "gpt-5", 5000))
+	mock.ExpectQuery("WITH params AS MATERIALIZED").WithArgs(invalidateTimelineDuringRead{store}).
+		WillReturnRows(sqlmock.NewRows([]string{"account_id", "source", "status", "ttft_ms", "ping_ms", "checked_at", "model", "message"}))
+	if got, err := store.DashboardGroupTimelines(context.Background(), "13"); err != nil || len(got.Channels) != 1 || !got.Channels[0].Loaded {
+		t.Fatalf("group query got %+v, err=%v", got, err)
+	}
+	if len(store.timelineCache) != 0 {
+		t.Fatal("group read refilled stale cache")
+	}
+	mock.ExpectQuery("WITH params").WithArgs("791", invalidateTimelineDuringRead{store}, 5000).
+		WillReturnRows(sqlmock.NewRows([]string{"source", "status", "ttft_ms", "ping_ms", "checked_at", "model", "message"}))
+	if _, _, _, _, _, _, err := store.dashboardTimelineCached(context.Background(), "791", "13", "gpt-5", 5000); err != nil {
+		t.Fatal(err)
+	}
+	if len(store.timelineCache) != 0 {
+		t.Fatal("single read refilled stale cache")
 	}
 	if err := mock.ExpectationsWereMet(); err != nil {
 		t.Fatal(err)

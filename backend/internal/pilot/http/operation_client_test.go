@@ -43,6 +43,32 @@ func TestOperationAddresses(t *testing.T) {
 	}
 }
 
+func TestPublicBalanceHTTPURL(t *testing.T) {
+	// This validation must never resolve names or inherit private-host exceptions.
+	t.Setenv("SUBPILOT_OPERATIONS_HOSTS", "127.0.0.1,10.0.0.1,::1,example.org")
+	for _, raw := range []string{
+		"http://8.8.8.8", "http://8.8.8.8:8080/api", "http://1.1.1.1:65535/",
+		"http://[2606:4700:4700::1111]", "http://[2606:4700:4700::1111]:80/path",
+	} {
+		if !PublicBalanceHTTPURL(raw) {
+			t.Errorf("public IP rejected %q", raw)
+		}
+	}
+	for _, raw := range []string{
+		"", "https://8.8.8.8", "//8.8.8.8", "http:8.8.8.8", "http://example.org:80",
+		"http://127.0.0.1", "http://10.0.0.1", "http://[::1]", "http://[::ffff:10.0.0.1]",
+		"http://169.254.169.254", "http://100.100.100.200", "http://192.0.2.3:8000", "http://[fd00::1]",
+		"http://[64:ff9b::7f00:1]", "http://[2606:4700:4700::1111%25eth0]", "http://[8.8.8.8]",
+		"http://8.8.8.8:", "http://8.8.8.8:0", "http://8.8.8.8:65536", "http://8.8.8.8:+80",
+		"http://user:pw@8.8.8.8", "http://@8.8.8.8", "http://8.8.8.8?", "http://8.8.8.8/?k=v",
+		"http://8.8.8.8/#", "http://8.8.8.8#fragment", "http://8.8.8.8/%0a", "http://8.8.8.8/%5c",
+	} {
+		if PublicBalanceHTTPURL(raw) {
+			t.Errorf("unsafe balance URL accepted %q", raw)
+		}
+	}
+}
+
 func TestOperationsBlockRedirectAndUnapprovedLoopback(t *testing.T) {
 	var calls atomic.Int32
 	s := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {

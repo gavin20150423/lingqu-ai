@@ -6,7 +6,9 @@ import (
 	"net"
 	"net/http"
 	"net/netip"
+	"net/url"
 	"os"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -68,6 +70,27 @@ func operationAddressAllowed(addr netip.Addr, host string) bool {
 		}
 	}
 	return true
+}
+
+// PublicBalanceHTTPURL permits direct, literal public IPs only. In particular,
+// never apply a legacy private-host exception to the cleartext balance path.
+func PublicBalanceHTTPURL(raw string) bool {
+	u, err := url.Parse(raw)
+	if err != nil || u.Scheme != "http" || u.User != nil || strings.ContainsAny(raw, "?#\\ \t\r\n") ||
+		strings.ContainsAny(u.Path, "\x00\r\n\\") || strings.HasSuffix(u.Host, ":") {
+		return false
+	}
+	addr, err := netip.ParseAddr(u.Hostname())
+	if err != nil || addr.Is4In6() || addr.Zone() != "" || addr.Is6() != strings.HasPrefix(u.Host, "[") {
+		return false
+	}
+	if port := u.Port(); port != "" {
+		n, err := strconv.ParseUint(port, 10, 16)
+		if err != nil || n == 0 {
+			return false
+		}
+	}
+	return operationAddressAllowed(addr, "")
 }
 
 func operationDial(ctx context.Context, network, address string) (net.Conn, error) {
