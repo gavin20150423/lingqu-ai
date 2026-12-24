@@ -388,8 +388,7 @@ const groups=computed(()=>{
 })
 function switchKey(item:ApiKey){
   if(item.id!==keyId.value){
-    if((draft.value.trim() || pending.value.length) && !confirm('切换密钥会清空未发送的内容，是否继续？'))return
-    persist()
+      persist()
     history.value=false
     keyId.value=item.id
     void listModels()
@@ -595,7 +594,6 @@ async function listModels(target?:ChatTarget){
 onBeforeRouteUpdate((to,from)=>{
   if(to.query.group===from.query.group && to.query.model===from.query.model)return
   if(busy.value || reading.value)return false
-  if((draft.value.trim() || pending.value.length) && !confirm('切换模型会清空未发送的内容，是否继续？'))return false
 })
 watch([()=>auth.user?.id,()=>route.query.group,()=>route.query.model],([owner])=>{
   if(route.path!=='/chat')return

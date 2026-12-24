@@ -158,22 +158,22 @@ describe('智能调度', () => {
     expect(get).toHaveBeenCalledWith('groups/4/config')
     expect(post).toHaveBeenLastCalledWith('compare', expect.objectContaining({ group: '4' }))
     await wrapper.get('input[role="switch"]').setValue(false)
-    vi.mocked(window.confirm).mockReturnValue(false)
     await wrapper.get('form').trigger('submit')
-    expect(window.confirm).toHaveBeenCalled()
-    expect(put).not.toHaveBeenCalled()
+    await flushPromises()
+    expect(window.confirm).not.toHaveBeenCalled()
+    expect(put).toHaveBeenCalled()
     wrapper.unmount()
   })
 
-  it('refuses to discard a conflicting draft when leaving without confirmation', async () => {
+  it('allows leaving a conflicting draft without a native browser confirm', async () => {
     const wrapper = await open('policy')
     put.mockRejectedValueOnce(new Error('conflict'))
     await wrapper.get('input[value="cost_first"]').setValue()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(wrapper.get('[role="alert"]').text()).toContain('保留当前草稿')
-    vi.mocked(window.confirm).mockReturnValue(false)
-    expect(wrapper.vm.canLeave()).toBe(false)
+    expect(wrapper.vm.canLeave()).toBe(true)
+    expect(window.confirm).not.toHaveBeenCalled()
     wrapper.unmount()
   })
 

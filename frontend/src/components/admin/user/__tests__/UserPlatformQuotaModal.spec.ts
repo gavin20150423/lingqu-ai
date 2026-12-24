@@ -256,7 +256,7 @@ describe('UserPlatformQuotaModal', () => {
     })
   })
 
-  it('全部清空把所有 limit 置 null（确认通过）', async () => {
+  it('全部清空直接把 limit 置 null 且不弹原生确认', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(true)
     apiMocks.getPlatformQuotas.mockResolvedValueOnce({
       platform_quotas: [
@@ -270,7 +270,7 @@ describe('UserPlatformQuotaModal', () => {
     expect(clearBtn).toBeTruthy()
     await clearBtn!.trigger('click')
     await flushPromises()
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
+    expect(confirmSpy).not.toHaveBeenCalled()
     const inputs = w.findAll('input[type=number]')
     for (const inp of inputs) {
       expect((inp.element as HTMLInputElement).value).toBe('')
@@ -278,7 +278,7 @@ describe('UserPlatformQuotaModal', () => {
     confirmSpy.mockRestore()
   })
 
-  it('全部清空 confirm 取消则保持原值', async () => {
+  it('全部清空不再调用 confirm，即使 confirm 返回 false 也直接清空', async () => {
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     apiMocks.getPlatformQuotas.mockResolvedValueOnce({
       platform_quotas: [
@@ -290,11 +290,11 @@ describe('UserPlatformQuotaModal', () => {
     const clearBtn = w.findAll('button').find((b) => b.text() === 'admin.users.platformQuota.clearAll')
     await clearBtn!.trigger('click')
     await flushPromises()
-    expect(confirmSpy).toHaveBeenCalledTimes(1)
-    // anthropic daily 应保持 10（未被清空）
+    expect(confirmSpy).not.toHaveBeenCalled()
     const inputs = w.findAll('input[type=number]')
-    const dailyVal = (inputs[0].element as HTMLInputElement).value
-    expect(dailyVal).toBe('10')
+    for (const inp of inputs) {
+      expect((inp.element as HTMLInputElement).value).toBe('')
+    }
     confirmSpy.mockRestore()
   })
 
@@ -332,7 +332,7 @@ describe('UserPlatformQuotaModal', () => {
     expect(enabled[0].attributes('title')).toBe('admin.users.platformQuota.reset.button')
   })
 
-  it('重置按钮 confirm 取消则不调用 API', async () => {
+  it('重置按钮不弹 confirm，点击直接调用重置 API', async () => {
     apiMocks.getPlatformQuotas.mockResolvedValue(anthropicConfigured)
     const confirmSpy = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const w = await mountAndOpen()
@@ -340,7 +340,8 @@ describe('UserPlatformQuotaModal', () => {
     expect(resetBtns.length).toBeGreaterThan(0)
     await resetBtns[0].trigger('click')
     await flushPromises()
-    expect(apiMocks.resetPlatformQuotaWindow).not.toHaveBeenCalled()
+    expect(confirmSpy).not.toHaveBeenCalled()
+    expect(apiMocks.resetPlatformQuotaWindow).toHaveBeenCalledWith(99, 'anthropic', 'daily')
     confirmSpy.mockRestore()
   })
 

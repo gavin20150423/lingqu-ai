@@ -221,7 +221,7 @@ const policyWarning = computed(() => {
   return ''
 })
 function canLeave() {
-  return !saving.value && (!dirty.value || window.confirm('分组策略尚未保存，确定放弃修改？'))
+  return !saving.value
 }
 defineExpose({ canLeave })
 function missing(id?: string) {
@@ -280,7 +280,6 @@ async function save() {
     error.value = '自适应下限不能大于上限。'
     return
   }
-  if (otherChanges.value && !window.confirm('保存「' + props.group.name + '」的调度策略？仅修改当前分组。')) return
   saving.value = true
   error.value = ''
   message.value = ''

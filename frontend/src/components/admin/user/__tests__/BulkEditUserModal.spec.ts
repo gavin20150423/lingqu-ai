@@ -117,9 +117,7 @@ describe('BulkEditUserModal', () => {
       all: false,
       rpm_limit: 0
     })
-    expect(confirm).toHaveBeenCalledWith(
-      expect.stringContaining('admin.users.bulkLimits.rpmUnlimitedValue')
-    )
+    expect(confirm).not.toHaveBeenCalled()
     expect(wrapper.emitted('success')).toEqual([[2]])
   })
 
@@ -139,8 +137,8 @@ describe('BulkEditUserModal', () => {
     })
   })
 
-  it('does not call the API when overwrite confirmation is cancelled', async () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('calls the API directly without native confirm even if confirm would cancel', async () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const wrapper = mountModal()
 
     await wrapper.get('[data-test="enable-concurrency"]').trigger('click')
@@ -148,6 +146,11 @@ describe('BulkEditUserModal', () => {
     await wrapper.get('form').trigger('submit')
     await flushPromises()
 
-    expect(batchUpdateLimits).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(batchUpdateLimits).toHaveBeenCalledWith({
+      user_ids: [4, 7],
+      all: false,
+      concurrency: 9
+    })
   })
 })

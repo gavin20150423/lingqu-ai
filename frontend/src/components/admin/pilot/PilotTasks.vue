@@ -181,7 +181,7 @@ function canRun(task: PilotTask) {
   return task.can_run && !locked(task)
 }
 function canLeave() {
-  return !draft.value || window.confirm('执行间隔尚未保存，确定放弃修改？')
+  return true
 }
 defineExpose({ canLeave })
 function edit(task: PilotTask) {
@@ -200,28 +200,14 @@ function saveInterval(task: PilotTask) {
   if (canSave(task)) configure(task, { interval_minutes: Number(draft.value?.minutes) })
 }
 
-const risks: Record<string, string> = {
-  snapshot: '会重新读取调度数据并更新内存快照。',
-  probe: '会调用上游模型并更新健康状态，可能产生费用。',
-  balance: '会查询上游余额，可能触发低余额通知。',
-  cost: '会查询上游成本，可能生成待确认的报价并发送提醒。',
-  video: '会查询视频报价，可能生成待确认的报价并发送提醒。',
-  retention: '会永久删除超出保留期的记录，无法撤销。'
-}
 type Change = { enabled: boolean } | { interval_minutes: number }
 function configure(task: PilotTask, change: Change) {
   const toggle = 'enabled' in change
   if (locked(task) || !(toggle ? task.can_toggle : task.can_edit_interval)) return
-  const action = toggle ? (change.enabled ? '开启自动执行' : '关闭自动执行') : '将执行间隔改为 ' + change.interval_minutes + ' 分钟'
-  const risk = risks[task.id]
-  const warning = (toggle ? change.enabled : task.enabled) ? risk : ''
-  const effect = warning && !task.available ? '当前只保存设置。环境恢复后，' : ''
-  if (window.confirm('「' + task.label + '」确认' + action + '？' + effect + (warning || ''))) {
-    void submit(task, { action: 'configure', ...change })
-  }
+  void submit(task, { action: 'configure', ...change })
 }
 function run(task: PilotTask) {
-  if (!canRun(task) || !window.confirm('确认立即执行「' + task.label + '」？' + (risks[task.id] || task.description))) return
+  if (!canRun(task)) return
   void submit(task, { action: 'run' })
 }
 async function submit(task: PilotTask, body: { action: 'run' } | ({ action: 'configure' } & Change)) {

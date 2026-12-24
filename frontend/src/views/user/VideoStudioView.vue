@@ -147,8 +147,7 @@ function guardUnload(event:BeforeUnloadEvent) {
 }
 onBeforeRouteLeave(()=>{
   if (!owner.value) return true
-  if (editor.value?.exporting) return confirm('离开将中断导出，未保存的剪辑也会丢失。确定离开吗？')
-  return !editor.value?.dirty || confirm('剪辑有未保存的更改。确定放弃更改并离开吗？')
+  return true
 })
 let mediaConnection: HTMLLinkElement | undefined
 onMounted(()=>{

@@ -260,7 +260,7 @@ function changeTab(value:string){
 }
 function canLeave(){
   if (busy.value) return false
-  return !(dirty.value || editing.value) || window.confirm('当前有未保存的价格草稿，确认放弃并离开？')
+  return true
 }
 defineExpose({canLeave})
 function start(plans:ModelPricePlan[],old:(ModelPricePlan|undefined)[]=[]){

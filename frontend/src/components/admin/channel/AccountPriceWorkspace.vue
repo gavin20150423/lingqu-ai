@@ -297,7 +297,7 @@ async function importSelection() {
 }
 
 function canLeave() {
-  return !saving.value && (!editing.value || !dirty.value || window.confirm('放弃未保存的账号计费修改？'))
+  return !saving.value
 }
 defineExpose({ canLeave })
 function close() {

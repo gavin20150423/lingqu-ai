@@ -317,7 +317,7 @@ const isDirty = computed(() => {
 })
 
 function canLeave() {
-  return !saving.value && (!isDirty.value || window.confirm('用户专属倍率尚未保存，确定放弃修改？'))
+  return !saving.value
 }
 defineExpose({ canLeave })
 

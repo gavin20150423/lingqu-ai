@@ -494,8 +494,6 @@ function resetSession() {
 async function connect() {
   const account = owner.value
   if (!account || locked.value || loading.value) return
-  if (Object.values(storedAssets.value).some(items=>items.length) &&
-      !window.confirm('如果刷新后分组或模型能力发生变化，需要重新添加素材。继续刷新吗？')) return
   const previousConnection=!!selectedKey.value
   const version=++session
   loading.value=true
@@ -546,15 +544,7 @@ async function connect() {
 function changeKey(event:Event) {
   if (locked.value || loading.value) return
   const select=event.target as HTMLSelectElement
-  if (!confirmReplaceAssets()) {
-    select.value=String(selectedKeyId.value)
-    return
-  }
   void loadModels(Number(select.value))
-}
-function confirmReplaceAssets() {
-  return !Object.values(storedAssets.value).some(items=>items.length) ||
-    window.confirm('切换后将移除已选素材，画面描述会保留。继续切换吗？')
 }
 async function loadModels(id?:number) {
   const oldKey=selectedKeyId.value
@@ -600,7 +590,7 @@ async function loadModels(id?:number) {
   }
 }
 function selectModel(id:string, force=false) {
-  if (!force && (selectedModelId.value===id || locked.value || loading.value || !confirmReplaceAssets())) return
+  if (!force && (selectedModelId.value===id || locked.value || loading.value)) return
   selectedModelId.value=id
   resetAssets()
   issue.value=''
@@ -808,7 +798,6 @@ watch([owner,()=>route.query.asset,loading,locked],async ([account,id,busy,sendi
   const accepted=consumeMediaIntent(id,true)
   emit('consumed',id)
   if(!accepted)return
-  if(remix && prompt.value.trim() && !window.confirm('用素材的同款描述替换当前文字草稿？'))return
   const version=session
   status.value='正在读取素材…'
   let item:MediaAsset

@@ -270,7 +270,6 @@ function ratioBox(text:string){
 function selectModel(id:string,preferred?:{size:string;quality:string}){
   const next=imageCapability(id,key.value?.group?.platform)
   if(!next)return
-  if(!next.mask && strokes.value.length && !confirm('此模型不支持局部重绘。切换后会清除涂抹选区，继续吗？'))return
   model.value=id
   choosing.value=false
   const nextSize=preferred?.size ?? size.value
@@ -318,10 +317,6 @@ async function connect() {
 }
 function switchKey(event:Event){
   const select=event.target as HTMLSelectElement
-  if(strokes.value.length && !confirm('切换分组将清除主图上的涂抹选区，继续吗？')){
-    select.value=String(keyId.value)
-    return
-  }
   keyId.value=Number(select.value)
 }
 async function loadModels() {
@@ -458,7 +453,6 @@ function downloadArt(art?:{url:string;blob:Blob}){
   link.click()
 }
 function promote(i:number){
-  if(i && strokes.value.length && !confirm('更换主图将清除选区，继续吗？'))return
   reorder(()=>makePrimary(i))
   zoom.value=1
   pane.value=1
@@ -558,7 +552,6 @@ watch([owner,()=>route.query.asset,loading,busy],async ([account,id,connecting,r
     message.value='请选择支持参考图的模型后，从素材库添加图片。'
     return
   }
-  if(remix && prompt.value.trim() && !window.confirm('用素材的同款描述替换当前描述？'))return
   const seq=version
   preparing.value=true
   let item:MediaAsset

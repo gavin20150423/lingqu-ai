@@ -109,9 +109,7 @@ function reuse() {
   if(blank>=0){ error.value='镜头 '+(blank+1)+' 还没有画面描述。'; return }
   try {
     const rows=workflowShots(shots.value.map(shot=>({...shot,text:shotPrompt(shot)})))
-    const ratios=new Set(rows.map(row=>row.ratio).filter(Boolean))
     const first=rows.find(row=>row.ratio)?.ratio
-    if(first&&ratios.size>1&&!confirm('工作流统一使用一个画幅。要以 '+first+' 保存这组分镜吗？'))return
     if(first)rows[0].ratio=first
     error.value=''
     emit('reuse',rows)

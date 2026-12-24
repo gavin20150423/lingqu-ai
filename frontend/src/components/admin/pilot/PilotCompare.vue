@@ -320,7 +320,6 @@ async function trial() {
   if (props.saving || !props.isolated || !props.embedded || example.value || testing.value || busy.value || !ready.value) return
   const key = requestKey.value
   const request = { ...args.value, exclude: [...exclude.value], outcome: outcome.value }
-  if (request.outcome !== 'release' && !window.confirm('本次将模拟' + (request.outcome === 'success' ? '成功' : '失败') + '并更新本地副本健康记录。确认继续？')) return
   testing.value = true
   trialResult.value = undefined
   trialError.value = ''

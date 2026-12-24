@@ -59,12 +59,12 @@ describe('group price center', () => {
     expect(modal.props('group')).toMatchObject({ id: 42 })
   })
 
-  it('sends only the changed field and checks unsaved changes on navigation', async () => {
+  it('sends only the changed field and leaves unsaved drafts without native confirm', async () => {
     const wrapper = await open()
     expect(wrapper.text()).toContain('00:00–09:00、16:00–24:00')
     await wrapper.get('[data-testid="group-multiplier"]').setValue('1.8')
-    vi.mocked(window.confirm).mockReturnValueOnce(false)
-    expect(wrapper.vm.canLeave()).toBe(false)
+    expect(wrapper.vm.canLeave()).toBe(true)
+    expect(window.confirm).not.toHaveBeenCalled()
     await wrapper.get('form').trigger('submit')
     await flushPromises()
     expect(mocks.update).toHaveBeenCalledWith(42, { rate_multiplier: 1.8, expected_updated_at: group.updated_at })

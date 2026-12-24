@@ -181,9 +181,8 @@ const loading = ref(false)
 const failed = ref(false)
 const draft = ref<Draft | null>(null)
 const saving = ref(false)
-const original = ref('')
 function canLeave() {
-  return !saving.value && (!draft.value || JSON.stringify(draft.value) === original.value || window.confirm(t('admin.xiaoVideo.discardChanges')))
+  return !saving.value
 }
 defineExpose({ canLeave })
 const error = ref('')
@@ -260,7 +259,6 @@ function open(action: Draft['action'], row: Spec | VideoTariff = { model: '', re
     price: rule ? decimal.format(rule.unit_price) : '',
     multiplier: rule ? decimal.format(rule.reference_video_multiplier) : '1'
   }
-  original.value = JSON.stringify(draft.value)
 }
 
 function validAmount(value: string, minimum: number) {

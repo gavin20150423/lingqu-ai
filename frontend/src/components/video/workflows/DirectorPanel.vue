@@ -195,7 +195,6 @@ function newTask() {
   return request.signal
 }
 function loadTip(tip:typeof tips[number]) {
-  if (brief.subject.trim() && !confirm('用示例替换当前的故事和风格？')) return
   brief.subject=tip.subject
   brief.style=tip.style
   brief.count=3
@@ -332,7 +331,6 @@ function dispose() {
   panel.value?.close?.()
 }
 function dismiss() {
-  if ((rows.value.length || running.value) && !confirm('关闭后将丢弃未采纳的分镜，确定关闭吗？')) return
   dispose()
   emit('close')
 }

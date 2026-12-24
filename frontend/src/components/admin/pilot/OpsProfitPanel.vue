@@ -122,7 +122,6 @@ void getStatement({ date: props.date })
 void getWeek({ date: props.date, trend: 7 })
 function toggleReport() {
   if (!props.reportsAllowed) return
-  if (!upstream.value && !window.confirm('调度服务可能查询已绑定上游的用量数据，确认读取报表？')) return
   upstream.value = !upstream.value
   if (upstream.value) {
     void getReport({ date: props.date })

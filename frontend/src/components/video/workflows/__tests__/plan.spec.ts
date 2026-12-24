@@ -209,12 +209,13 @@ describe('personal video workflows', () => {
     expect(restored.custom.value).toHaveLength(0)
   })
 
-  it('preserves the draft when the user cancels opening another template', () => {
-    vi.spyOn(window, 'confirm').mockReturnValue(false)
+  it('replaces the draft on opening another template without a native confirm', () => {
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const state = load(13)
     state.plan.value.name = '编辑中'
-    expect(state.replace(makePlan())).toBe(false)
-    expect(state.plan.value.name).toBe('编辑中')
-    expect(state.dirty.value).toBe(true)
+    expect(state.replace(makePlan())).toBe(true)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(state.plan.value.name).toBe(makePlan().name)
+    expect(state.dirty.value).toBe(false)
   })
 })

@@ -382,7 +382,7 @@ function syncForm(account: Account) {
 }
 
 function confirmDiscard(): boolean {
-  return !isDirty.value || window.confirm(t('admin.xiaoVideo.discardChanges'))
+  return true
 }
 
 function canLeave() {

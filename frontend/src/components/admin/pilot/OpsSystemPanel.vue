@@ -130,7 +130,7 @@ async function saved(message:string){
   else await getRuntime()
 }
 async function sendTest(){
-  if (testing.value || !props.probeAllowed || props.isolated || !window.confirm('向所有已开启的通知渠道发送一条测试消息？')) return
+  if (testing.value || !props.probeAllowed || props.isolated) return
   testing.value = true
   notice.value = ''
   try {

@@ -456,11 +456,7 @@ function setRollout(id: number, event: Event): void {
 }
 
 async function enablePlugin(plugin: PluginInstallation): Promise<void> {
-  let acceptUntested = false;
-  if (!plugin.compatibility.tested) {
-    acceptUntested = window.confirm(t("admin.plugins.confirmUntested"));
-    if (!acceptUntested) return;
-  }
+  const acceptUntested = !plugin.compatibility.tested;
   busyID.value = plugin.id;
   try {
     await pluginStepUp.run(() =>
@@ -480,7 +476,6 @@ async function enablePlugin(plugin: PluginInstallation): Promise<void> {
 }
 
 async function disablePlugin(plugin: PluginInstallation): Promise<void> {
-  if (!window.confirm(t("admin.plugins.confirmDisable"))) return;
   busyID.value = plugin.id;
   try {
     await pluginStepUp.run(() => adminAPI.plugins.disable(plugin.id));

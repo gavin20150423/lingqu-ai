@@ -120,7 +120,7 @@ const draft = ref<AccountConfig>()
 const path = 'channels/' + encodeURIComponent(props.row.id)
 const editable = computed(() => !!(props.writable && before.value?._revision && before.value._can_edit_routing !== false))
 const dirty = computed(() => !!(before.value && draft.value && changes(before.value, draft.value, accountKeys).length))
-function canLeave() { return !busy.value && (!dirty.value || window.confirm('账号设置尚未保存，确定放弃修改？')) }
+function canLeave() { return !busy.value }
 defineExpose({ canLeave })
 function close() { if (canLeave()) emit('close') }
 function reset() {
@@ -160,7 +160,7 @@ async function save() {
   const next = { ...draft.value }
   if (String(next.probe_interval_seconds) === '') next.probe_interval_seconds = 0
   const patch = configPatch(before.value, next, accountKeys)
-  if (!patch || !window.confirm('确认保存账号设置？所有关联分组将使用新设置。')) return
+  if (!patch) return
   error.value = message.value = ''
   busy.value = true
   try {

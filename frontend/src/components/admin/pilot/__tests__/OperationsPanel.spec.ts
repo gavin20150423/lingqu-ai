@@ -89,18 +89,17 @@ describe('运营管理', () => {
     wrapper.unmount()
   })
 
-  it('查询已授权账号余额需确认', async () => {
+  it('查询已授权账号余额无需浏览器原生确认，点击直接查询', async () => {
     pilotGet.mockResolvedValue({ items: [account] })
     pilotPost.mockResolvedValue({ success: true })
-    const confirm = vi.spyOn(window, 'confirm').mockReturnValueOnce(false).mockReturnValueOnce(true)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     const wrapper = open('balances', true)
     await flushPromises()
     const refresh = wrapper.get('td .op-action')
     await refresh.trigger('click')
-    expect(pilotPost).not.toHaveBeenCalled()
-    await refresh.trigger('click')
     await flushPromises()
-    expect(confirm).toHaveBeenCalledTimes(2)
+    expect(confirm).not.toHaveBeenCalled()
+    expect(pilotPost).toHaveBeenCalledTimes(1)
     expect(pilotPost).toHaveBeenCalledWith('channel-balances/accounts/12/refresh')
     expect(wrapper.text()).toContain('余额已更新')
     wrapper.unmount()

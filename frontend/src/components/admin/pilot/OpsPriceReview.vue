@@ -154,8 +154,8 @@ function toggle(next: string) {
     draftCost.value = ''
   }
 }
-async function submit(payload: { action: string; [key: string]: unknown }, confirmation: string, result: string) {
-  if (busy.value || !window.confirm(confirmation)) return
+async function submit(payload: { action: string; [key: string]: unknown }, result: string) {
+  if (busy.value) return
   busy.value = true
   message.value = error.value = ''
   try {
@@ -189,8 +189,7 @@ async function submit(payload: { action: string; [key: string]: unknown }, confi
 }
 async function quote(t: Target, after: number, demo: boolean) {
   history.value = false
-  await submit({ action: 'propose', target: t.id, after, example: demo },
-    (demo ? '在隔离预览中生成示例报价？' : '提交报价等待审核？') + '\n' + label(t) + ' · ' + value(t.cost) + ' → ' + value(after) + '\n已有的待确认报价会被新报价替代。', '报价已提交，审批后才会生效。')
+  await submit({ action: 'propose', target: t.id, after, example: demo }, '报价已提交，审批后才会生效。')
 }
 function propose() {
   if (validQuote.value && target.value) void quote(target.value, Number(draftCost.value), false)
@@ -202,18 +201,14 @@ function example() {
 function scan() {
   if (!props.probeAllowed || props.isolated || (balanceID.value && !selected.value)) return
   const scope = selected.value
-  const prompt = scope ? '仅检查 ' + scope.name + '（#' + scope.id + '）的报价？' : '确认检查全部已启用的上游报价？'
-  void submit({ action: 'scan', ...(scope ? { balance_account_id: scope.id } : {}) }, prompt + '检查可能触发变动通知，审核通过后才会改价。', '检查完成，请核对待确认报价和检查结果。')
+  void submit({ action: 'scan', ...(scope ? { balance_account_id: scope.id } : {}) }, '检查完成，请核对待确认报价和检查结果。')
 }
 function saveSettings(reset: boolean) {
   const next = reset ? null : { ...settings.value }
-  void submit({ action: 'settings', settings: next }, reset ? '恢复继承原任务的检查设置？' : '保存内置检查设置？不会修改原服务的检查周期。', '已保存检查设置。')
+  void submit({ action: 'settings', settings: next }, '已保存检查设置。')
 }
 function decide(item: Proposal, approve: boolean) {
-  const note = video.value ? '只写入此规格的采购单价，保留统一售价。' : '将调整调度成本及相应动态分组，保留现有用户计费规则。'
-  void submit({ action: approve ? 'approve' : 'reject', id: item.id },
-    (approve ? '确认应用新成本？' : '拒绝此报价？') + '\n' + label(item.target) + ' · ' + value(item.target.cost) + ' → ' + value(item.after) + (approve ? '\n' + note : ''),
-    approve ? '已应用新成本。' : '已拒绝此报价。')
+  void submit({ action: approve ? 'approve' : 'reject', id: item.id }, approve ? '已应用新成本。' : '已拒绝此报价。')
 }
 </script>
 

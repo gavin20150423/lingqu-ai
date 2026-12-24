@@ -67,17 +67,18 @@ describe('价格变动审核', () => {
     wrapper.unmount()
   })
 
-  it('失效报价仅可拒绝，取消确认时不写入', async () => {
+  it('失效报价仅可拒绝，点击拒绝不再弹原生确认直接提交', async () => {
     pilotGet.mockResolvedValue({ ...view, targets: [{ ...target, locked: true }] })
     const wrapper = mount(OpsPriceReview, { props: { kind: 'video' } })
     await flushPromises()
     expect(wrapper.text()).not.toContain('试用示例')
     expect(wrapper.text()).not.toContain('确认应用')
     expect(wrapper.text()).toContain('配置已变或已锁定')
-    vi.mocked(window.confirm).mockReturnValue(false)
+    const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     await wrapper.findAll('button').find(b => b.text() === '拒绝')!.trigger('click')
     await flushPromises()
-    expect(pilotPost).not.toHaveBeenCalled()
+    expect(confirm).not.toHaveBeenCalled()
+    expect(pilotPost).toHaveBeenCalledWith('price-review', { kind: 'video', action: 'reject', id: 'proposal' })
     wrapper.unmount()
   })
 })

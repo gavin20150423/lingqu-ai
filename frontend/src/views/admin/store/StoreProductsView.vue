@@ -372,7 +372,6 @@ async function submitForm() {
   }
 }
 async function deleteProduct(product: StoreProduct) {
-  if (!window.confirm(t('admin.store.offSaleProductConfirm'))) return
   try {
     await adminStoreAPI.deleteProduct(product.id)
     appStore.showSuccess(t('admin.store.productOffSale'))

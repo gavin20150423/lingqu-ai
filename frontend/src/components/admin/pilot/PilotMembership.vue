@@ -173,8 +173,8 @@ function edit(group?:Group){
   error.value=''
   editor.value={group,name:group?.name || '',platform:group?.platform || 'openai',auto:group?.autoAssignAccountsByRate || false,limit:group?.autoAssignMaxRate ?? 1}
 }
-async function update(action:()=>Promise<unknown>, question:string){
-  if (!props.enabled || busy.value || !window.confirm(question+(props.isolated ? '仅修改本地隔离库。' : '可能改变实际调度范围。'))) return
+async function update(action:()=>Promise<unknown>){
+  if (!props.enabled || busy.value) return
   saving.value=true
   message.value=''
   error.value=''
@@ -193,14 +193,13 @@ function save(){
   if (!e || !valid.value) return
   const rule={autoAssignAccountsByRate:e.auto,autoAssignMaxRate:e.auto ? Number(e.limit) : null}
   const g=e.group
-  if (g) void update(() => pilotPut('groups/'+g.id+'/dynamic',{_revision:g._revision,...rule}),'确认修改「'+g.name+'」的分组规则？')
-  else void update(() => pilotPost('groups',{name:e.name,platform:e.platform,...rule}),'确认创建「'+e.name+'」？')
+  if (g) void update(() => pilotPut('groups/'+g.id+'/dynamic',{_revision:g._revision,...rule}))
+  else void update(() => pilotPost('groups',{name:e.name,platform:e.platform,...rule}))
 }
 function toggle(a:Account,kind:'scheduling'|'dynamic-group'){
   const scheduling=kind==='scheduling'
   const enabled=scheduling ? !isEnabled(a) : !a.dynamicGroupEnabled
-  const label=scheduling ? (enabled ? '恢复调度' : '暂停调度') : (enabled ? '参与自动分组' : '退出自动分组')
-  void update(() => pilotPut('channels/'+a.id+'/'+kind,{_revision:a._revision,enabled}),'确认让「'+a.name+'」'+label+'？')
+  void update(() => pilotPut('channels/'+a.id+'/'+kind,{_revision:a._revision,enabled}))
 }
 void reload()
 </script>

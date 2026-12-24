@@ -214,7 +214,7 @@ async function load() {
   finally { loading.value = false }
 }
 function close() {
-  if (saving.value || (dirty.value && !window.confirm('关闭后未保存的修改将丢失，继续？'))) return
+  if (saving.value) return
   emit('close')
 }
 async function act(action:()=>Promise<unknown>,notice:string) {
@@ -246,7 +246,6 @@ async function submit(){
     await act(() => pilotPost('channel-balances/accounts',patch),'已新增上游账号')
     return
   }
-  if (!window.confirm(props.kind === 'runtime' && !props.isolated ? '确认保存运行参数？修改可能影响实际调度、探测和数据保留。' : '确认保存「'+labels[props.kind]+'」？')) return
   patch._revision = before.value._revision
   const paths = {runtime:'runtime/config',notifications:'notification/config',schedule:'channel-balances/settings',account:'channel-balances/accounts/' + props.id}
   const path = paths[props.kind]

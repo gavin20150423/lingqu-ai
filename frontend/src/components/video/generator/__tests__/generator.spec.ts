@@ -384,7 +384,7 @@ describe('video generation',()=>{
     const confirm = vi.spyOn(window,'confirm').mockReturnValueOnce(true)
     await view.get('.refresh').trigger('click')
     await flushPromises()
-    expect(confirm).toHaveBeenCalledTimes(1)
+    expect(confirm).not.toHaveBeenCalled()
     confirm.mockRestore()
     expect(view.findAll('.tile')).toHaveLength(2)
     account.user.id=9

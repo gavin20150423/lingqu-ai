@@ -119,7 +119,7 @@ function copyDiagnostics() {
 }
 async function cancel() {
   const job = props.job
-  if (busy.value || !job.cancelable || !window.confirm('确定取消这条视频任务吗？')) return
+  if (busy.value || !job.cancelable) return
   busy.value = 'cancel'
   issue.value = ''
   try {

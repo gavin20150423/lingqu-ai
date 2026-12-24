@@ -335,8 +335,6 @@ async function updateCardStatus(card: StoreCard, status: 'unused' | 'locked') {
 async function bulkUpdateStatus(status: 'unused' | 'locked') {
   const ids = [...selectedIds.value]
   if (ids.length === 0) return
-  const confirmKey = status === 'locked' ? 'admin.store.lockCardsConfirm' : 'admin.store.unlockCardsConfirm'
-  if (!window.confirm(t(confirmKey, { count: ids.length }))) return
   bulkSaving.value = true
   try {
     const { data } = await adminStoreAPI.bulkUpdateCardStatus(ids, cardStatusForAPI(status))

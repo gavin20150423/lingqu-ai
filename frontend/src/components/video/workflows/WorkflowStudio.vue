@@ -473,7 +473,6 @@ function savePlan(copy:boolean){
 }
 function download(data:Plan){
   try{
-    if(data.shots.some(s=>s.art)&&!confirm('导出的 JSON 只包含描述、参数与示例配图编号，不包含本机的私人图片。继续导出吗？'))return
     const url=URL.createObjectURL(new Blob([share(data)],{type:'application/json'}))
     const a=document.createElement('a')
     a.href=url

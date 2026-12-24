@@ -172,7 +172,6 @@ async function submitForm() {
 }
 
 async function deleteCategory(category: StoreCategory) {
-  if (!window.confirm(t('admin.store.disableCategoryConfirm'))) return
   try {
     await adminStoreAPI.deleteCategory(category.id)
     appStore.showSuccess(t('admin.store.categoryDisabled'))

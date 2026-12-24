@@ -206,7 +206,7 @@ function preview(key: typeof imageTiers[number] | typeof videoTiers[number]) {
 function canLeave() {
   if (saving.value) return false
   if (showRates.value && rateModal.value?.canLeave?.() === false) return false
-  return !dirty.value || window.confirm('分组定价尚未保存，确定放弃修改？')
+  return true
 }
 defineExpose({ canLeave })
 
@@ -287,7 +287,6 @@ async function save() {
   if (error) return app.showError(error)
   const patch = groupPricePatch(initial.value, data)
   if (!Object.keys(patch).length) return reset(current)
-  if (!window.confirm('确认更新「' + current.name + '」的分组定价？保存后将用于后续请求。')) return
   saving.value = true
   try {
     const latest = await adminAPI.groups.getById(current.id)

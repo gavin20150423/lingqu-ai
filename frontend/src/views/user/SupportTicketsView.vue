@@ -34,7 +34,7 @@ async function open(id:number){try{selected.value=await communityAPI.ticket(id)}
 async function create(){try{const ticket=await communityAPI.createTicket(form);creating.value=false;await load();await open(ticket.id)}catch{app.showError('提交工单失败')}}
 async function reply(){if(!selected.value)return;try{await communityAPI.replyTicket(selected.value.id,replyText.value);replyText.value='';await open(selected.value.id);await load()}catch{app.showError('消息发送失败')}}
 async function markRead(){if(!selected.value)return;try{await communityAPI.markTicketRead(selected.value.id);selected.value.user_unread=0;await load();app.showSuccess('已标记为已读')}catch{app.showError('标记已读失败')}}
-async function closeSelected(){if(!selected.value||!confirm('确认关闭这条工单？'))return;try{await communityAPI.closeTicket(selected.value.id);await open(selected.value.id);await load();app.showSuccess('工单已关闭')}catch{app.showError('关闭工单失败')}}
+async function closeSelected(){if(!selected.value)return;try{await communityAPI.closeTicket(selected.value.id);await open(selected.value.id);await load();app.showSuccess('工单已关闭')}catch{app.showError('关闭工单失败')}}
 onMounted(load)
 </script>
 <style src="@/styles/community.css"></style>

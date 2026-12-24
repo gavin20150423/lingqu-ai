@@ -23,7 +23,7 @@ function readQR(event:Event){const file=(event.target as HTMLInputElement).files
 async function saveMethod(){try{await communityAPI.savePayoutMethod({method:method.value,qr_code_data:qrData.value,display_name:''});await load();app.showSuccess('收款码已保存')}catch{app.showError('收款码保存失败')}}
 async function removeMethod(){if(!confirm(`确认删除${methodLabel.value}收款码？`))return;try{await communityAPI.deletePayoutMethod(method.value);await load();app.showSuccess('收款码已删除')}catch{app.showError('存在待结算申请时不能删除收款码')}}
 async function submit(){if(!canSubmit.value)return;submitting.value=true;try{await communityAPI.createWithdrawal({method:method.value,amount:validAmount.value,note:note.value});amount.value=1;note.value='';await load();await auth.refreshUser();app.showSuccess('提现申请已提交，金额已冻结')}catch{app.showError('提交失败，请检查余额、次数或待处理申请')}finally{submitting.value=false}}
-async function cancel(id:number){if(!confirm('取消后冻结金额将退回余额，确认继续？'))return;try{await communityAPI.cancelWithdrawal(id);await load();await auth.refreshUser();app.showSuccess('申请已取消，金额已退回')}catch{app.showError('取消失败')}}
+async function cancel(id:number){if(!id)return;try{await communityAPI.cancelWithdrawal(id);await load();await auth.refreshUser();app.showSuccess('申请已取消，金额已退回')}catch{app.showError('取消失败')}}
 onMounted(load)
 </script>
 <style src="@/styles/community.css"></style>

@@ -170,29 +170,12 @@ const handleSubmit = async () => {
     user_ids: [...props.selectedIds],
     all: false
   }
-  const fields: string[] = []
   if (parsedConcurrency.value !== undefined && parsedConcurrency.value !== null) {
     request.concurrency = parsedConcurrency.value
-    fields.push(
-      t('admin.users.bulkLimits.concurrencyValue', { value: parsedConcurrency.value })
-    )
   }
   if (parsedRPMLimit.value !== undefined && parsedRPMLimit.value !== null) {
     request.rpm_limit = parsedRPMLimit.value
-    fields.push(
-      parsedRPMLimit.value === 0
-        ? t('admin.users.bulkLimits.rpmUnlimitedValue')
-        : t('admin.users.bulkLimits.rpmValue', { value: parsedRPMLimit.value })
-    )
   }
-
-  const confirmed = window.confirm(
-    t('admin.users.bulkLimits.confirm', {
-      count: props.selectedIds.length,
-      fields: fields.join(', ')
-    })
-  )
-  if (!confirmed) return
 
   submitting.value = true
   try {

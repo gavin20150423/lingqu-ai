@@ -207,19 +207,15 @@ describe('策略试算', () => {
     w.unmount()
   })
 
-  it('只有主动运行才调用试运行，模拟失败需确认，回报后重新读取结果', async () => {
+  it('只有主动运行才调用试运行，模拟失败不再弹原生确认，回报后重新读取结果', async () => {
     const { wrapper: w } = await open('&group=1')
     const confirm = vi.spyOn(window, 'confirm').mockReturnValue(false)
     expect(w.get('.trial').attributes('open')).toBeUndefined()
+    api.pilotPost.mockResolvedValueOnce({ id: 'account1', request_id: 'local-demo-1', outcome: 'failure' })
     await w.get('.trial select').setValue('failure')
     await w.get('.trial button').trigger('click')
-    expect(confirm).toHaveBeenCalledTimes(1)
-    expect(authorize).not.toHaveBeenCalled()
-    expect(api.pilotPost).toHaveBeenCalledTimes(1)
-    confirm.mockReturnValue(true)
-    api.pilotPost.mockResolvedValueOnce({ id: 'account1', request_id: 'local-demo-1', outcome: 'failure' })
-    await w.get('.trial button').trigger('click')
     await flushPromises()
+    expect(confirm).not.toHaveBeenCalled()
     expect(api.pilotPost.mock.calls.map(([p]) => p)).toEqual(['compare', 'trial', 'compare'])
     expect(authorize).toHaveBeenCalledTimes(1)
     expect(w.text()).toContain('已回报失败')

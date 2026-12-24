@@ -64,7 +64,6 @@ export function usePlans(owner:number){
   watch(plan,()=>{dirty.value=true;status.value=''},{deep:true,flush:'sync'})
   watch([plan,likes,active,saved,dirty,selected,custom],persist,{deep:true})
   function replace(next:Plan,id?:string,asDraft=false){
-    if(dirty.value && !window.confirm('打开后将替换当前草稿。需要保留时，请先另存为模板。继续吗？'))return false
     plan.value=cleanPlan(next,true)
     selected.value='start'
     active.value=id

@@ -327,7 +327,7 @@ function focusNode() {
   nextTick(() => map.value?.focusNode())
 }
 function confirmReplace() {
-  return !dirty.value || confirm('新的工作流会替换当前编辑的参数，确定继续吗？')
+  return true
 }
 function cancel() {
   request?.abort()

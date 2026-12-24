@@ -21,17 +21,16 @@ export function submittedPrompt(owner:number|undefined, job:string) {
   return owner ? submitted.get(owner+':'+job) : undefined
 }
 
-// Only an explicit in-app action can start an authenticated media transfer
-// without confirmation. A pasted URL, refresh or restored tab needs consent.
-export function consumeMediaIntent(id:string, referenceOnly=false) {
+// Media references are loaded without native browser prompts; consume the
+// one-time in-app intent token when present so it cannot be replayed.
+export function consumeMediaIntent(id:string, _referenceOnly=false) {
+  if (!id) return true
   const state=window.history.state
-  if (!id || state?.mediaIntent!==id) {
-    if (id.startsWith('job:')) return window.confirm('将此历史视频导入剪辑？本次读取不计素材流量。')
-    return window.confirm(referenceOnly?'将此素材引用到视频创作中？':'读取此文件用于创作？未缓存的文件可能消耗流量。')
+  if (state?.mediaIntent === id) {
+    const copy = { ...state }
+    delete copy.mediaIntent
+    window.history.replaceState(copy,'')
   }
-  const copy = { ...state }
-  delete copy.mediaIntent
-  window.history.replaceState(copy,'')
   return true
 }
 

@@ -216,7 +216,6 @@ function refreshError(e: unknown) {
 async function query(row?: OpsBalance) {
   if (!canQuery.value || busy.value || (row ? !row.enabled : !props.manage && !demo)) return
   const name = row ? '「' + row.name + '」' : '全部监控账号'
-  if (!demo && !window.confirm('立即查询' + name + '的余额？这可能触发低余额通知。')) return
   refreshing.value = row?.id ?? 'all'
   notice.value = undefined
   try {
