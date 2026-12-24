@@ -20,7 +20,7 @@
     <header class="border-b border-gray-200 px-4 py-4 sm:px-6 dark:border-dark-800">
       <nav class="mx-auto flex max-w-5xl flex-wrap items-center justify-between gap-3 sm:gap-4">
         <div class="flex min-w-0 flex-1 items-center gap-3">
-          <img :src="siteLogo || '/logo.svg'" alt="Logo" class="h-9 w-9 shrink-0 rounded-lg object-contain" />
+          <img :src="homeMark" alt="Logo" class="h-9 w-9 shrink-0 rounded-lg object-contain" />
           <span class="min-w-0 truncate text-base font-semibold">{{ siteName }}</span>
         </div>
         <div class="flex max-w-full shrink-0 flex-wrap items-center justify-end gap-2">
@@ -64,7 +64,7 @@
 
     <main class="flex min-w-0 flex-1 items-center justify-center px-4 py-16 sm:px-6">
       <div class="min-w-0 max-w-2xl text-center">
-        <img :src="siteLogo || '/logo.svg'" alt="Logo" class="mx-auto mb-6 h-20 w-20 rounded-2xl object-contain" />
+        <img :src="homeMark" alt="Logo" class="mx-auto mb-6 h-20 w-20 rounded-2xl object-contain" />
         <h1 class="[overflow-wrap:anywhere] text-3xl font-bold md:text-4xl">{{ siteName }}</h1>
         <p class="mt-4 whitespace-pre-wrap [overflow-wrap:anywhere] text-base text-gray-600 dark:text-dark-300">{{ siteSubtitle }}</p>
         <router-link
@@ -87,7 +87,7 @@
        :data-screen="screen + 1" @wheel="wheel">
     <header class="mast">
       <button type="button" class="brand" @click="home">
-        <PublicImage :src="homeMark" :asset-key="homeMark === orbitMark ? 'brand/mark.svg' : undefined" width="38" height="38" alt="" />
+        <PublicImage :src="homeMark" :asset-key="homeMark === DEFAULT_SITE_LOGO ? 'brand/mark.svg' : undefined" width="38" height="38" alt="" />
         <strong>{{ siteName }}</strong>
       </button>
       <nav :aria-label="en ? 'Navigation' : '首页导航'">
@@ -157,7 +157,7 @@
       <ModelGateway v-if="gatewayVisited" :active="screen === 3" :index="modelIndex" :models="models"
                     :en="en" :running="running" :authenticated="isAuthenticated" :base-url="apiUrl"
                     @select="modelIndex = $event" @login="openLogin($event, '/keys')" />
-      <div v-if="visited" :key="String(showing)" class="portal" aria-hidden="true"><PublicImage :src="homeMark" :asset-key="homeMark === orbitMark ? 'brand/mark.svg' : undefined" alt="" /></div>
+      <div v-if="visited" :key="String(showing)" class="portal" aria-hidden="true"><PublicImage :src="homeMark" :asset-key="homeMark === DEFAULT_SITE_LOGO ? 'brand/mark.svg' : undefined" alt="" /></div>
     </main>
 
     <nav class="chapters" :aria-label="en ? 'Sections' : '首页分屏'">
@@ -216,7 +216,6 @@ import PromptStudio from '@/components/home/PromptStudio.vue'
 import ModelGateway from '@/components/home/ModelGateway.vue'
 import ModelOrbit from '@/components/home/ModelOrbit.vue'
 import { useOrbitPair } from '@/components/home/useOrbitPair'
-import orbitMark from '@/components/home/mark.svg'
 import PublicImage from '@/components/common/PublicImage.vue'
 import { works } from '@/components/home/works'
 import i18n from '@/i18n'
@@ -253,11 +252,11 @@ const locale = computed(() => String(i18n.global.locale.value))
 
 const siteName = computed(() => resolveBrandName(appStore.cachedPublicSettings?.site_name || appStore.siteName))
 const siteSubtitle = computed(() => appStore.cachedPublicSettings?.site_subtitle || 'AI API Gateway Platform')
-const siteLogo = computed(() =>
+const homeMark = computed(() =>
   sanitizeUrl(
-    resolveBrandLogo(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo) || DEFAULT_SITE_LOGO,
+    resolveBrandLogo(appStore.cachedPublicSettings?.site_logo || appStore.siteLogo),
     { allowRelative: true, allowDataUrl: true }
-  )
+  ) || DEFAULT_SITE_LOGO
 )
 const docUrl = computed(() => sanitizeUrl(appStore.cachedPublicSettings?.doc_url || appStore.docUrl || ''))
 const homeContent = computed(() => appStore.cachedPublicSettings?.home_content || '')
@@ -272,7 +271,6 @@ const modelPlazaEnabled = computed(() => appStore.cachedPublicSettings?.model_pl
 const modelPlazaRequiresAuth = computed(() => appStore.cachedPublicSettings?.model_plaza_require_auth === true)
 const canAccessModelPlaza = computed(() => modelPlazaEnabled.value && (!modelPlazaRequiresAuth.value || isAuthenticated.value))
 
-const homeMark = computed(() => siteLogo.value && siteLogo.value !== DEFAULT_SITE_LOGO ? siteLogo.value : orbitMark)
 const isHomeContentUrl = computed(() => {
   const content = homeContent.value.trim()
   return content.startsWith('http://') || content.startsWith('https://')

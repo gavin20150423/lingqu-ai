@@ -8,7 +8,7 @@
       <nav class="mx-auto flex max-w-7xl items-center justify-between gap-4">
         <router-link to="/home" class="flex items-center gap-3">
           <div class="h-11 w-11 overflow-hidden rounded-[16px] border-[3px] border-comic-ink bg-white shadow-[4px_4px_0_rgba(33,31,28,0.9)]">
-            <img :src="siteLogo || '/brand/lingqu-ai-logo.svg'" alt="Logo" class="h-full w-full object-contain" />
+            <img :src="siteLogo || DEFAULT_SITE_LOGO" alt="Logo" class="h-full w-full object-contain" />
           </div>
           <div class="min-w-0">
             <span class="block truncate text-lg font-black text-comic-ink dark:text-white">{{ siteName }}</span>
@@ -490,7 +490,7 @@ import { FeatureFlags, resolveFeatureFlag } from '@/utils/featureFlags'
 import LocaleSwitcher from '@/components/common/LocaleSwitcher.vue'
 import Icon from '@/components/icons/Icon.vue'
 import { buildGatewayUrl } from '@/api/client'
-import { resolveBrandLogo, resolveBrandName } from '@/constants/brand'
+import { DEFAULT_SITE_LOGO, resolveBrandLogo, resolveBrandName } from '@/constants/brand'
 import { formatDateLocalInput } from '@/utils/format'
 import { sanitizeUrl } from '@/utils/url'
 
